@@ -15,8 +15,47 @@ import {
   Sparkles,
   Info,
   ShieldCheck,
-  Check
+  Check,
+  AlertTriangle
 } from 'lucide-react';
+
+/**
+ * Distributes a target percentage across subjects so that:
+ * 1. Sum of marks === targetTotal EXACTLY.
+ * 2. Percentage = (targetTotal / (count * maxPerSubject)) * 100 matches the profile percentage.
+ * 3. Individual marks are realistic integers, capped at maxPerSubject and with pass minimum.
+ */
+export const distributeMarksForPercentage = (percentage, count, maxPerSubject, minPass = 35) => {
+  if (percentage === undefined || percentage === null || percentage === '' || isNaN(percentage)) {
+    return null;
+  }
+  const pct = Math.min(100, Math.max(0, Number(percentage)));
+  const totalMax = count * maxPerSubject;
+  const targetTotal = Math.round((pct / 100) * totalMax);
+
+  const base = Math.floor(targetTotal / count);
+  let remainder = targetTotal % count;
+
+  const marks = Array(count).fill(base);
+  for (let i = 0; i < remainder; i++) {
+    marks[i] += 1;
+  }
+
+  // Slight realistic variation preserving exact targetTotal
+  if (count >= 5 && targetTotal <= totalMax - 2 && base >= minPass + 2) {
+    if (marks[1] + 1 <= maxPerSubject && marks[count - 1] - 1 >= minPass) {
+      marks[1] += 1;
+      marks[count - 1] -= 1;
+    }
+  }
+
+  const sum = marks.reduce((a, b) => a + b, 0);
+  if (sum !== targetTotal) {
+    marks[0] += (targetTotal - sum);
+  }
+
+  return marks;
+};
 
 export const CertificateGeneratorPage = () => {
   const { showToast } = useToast();
@@ -231,38 +270,42 @@ export const CertificateGeneratorPage = () => {
       if (p.state) u.community.district = p.state;
       if (p.religion) u.community.community_name = `${p.religion} Community`;
 
-      // 10th Marksheet
+      // 10th Marksheet (5 subjects, Max 100 each, Total 500)
       if (nameVal) u.tenth.name = nameVal.toUpperCase();
       if (p.dob) u.tenth.dob = p.dob;
       if (p.tenthPercentage !== undefined && p.tenthPercentage !== null && p.tenthPercentage !== '') {
         const pct = Number(p.tenthPercentage);
         if (!isNaN(pct)) {
-          const baseMark = Math.min(100, Math.max(35, Math.round(pct)));
-          u.tenth.marks = {
-            tamil: String(Math.min(100, Math.round(baseMark * 0.98))),
-            english: String(Math.min(100, Math.round(baseMark * 1.01))),
-            maths: String(Math.min(100, Math.round(baseMark * 1.03))),
-            science: String(Math.min(100, Math.round(baseMark * 0.97))),
-            social_science: String(Math.min(100, Math.round(baseMark * 0.99)))
-          };
+          const distributed = distributeMarksForPercentage(pct, 5, 100, 35);
+          if (distributed) {
+            u.tenth.marks = {
+              tamil: String(distributed[0]),
+              english: String(distributed[1]),
+              maths: String(distributed[2]),
+              science: String(distributed[3]),
+              social_science: String(distributed[4])
+            };
+          }
         }
       }
 
-      // 12th Marksheet
+      // 12th Marksheet (6 subjects, Max 200 each, Total 1200)
       if (nameVal) u.twelfth.name = nameVal.toUpperCase();
       if (p.dob) u.twelfth.dob = p.dob;
       if (p.twelfthPercentage !== undefined && p.twelfthPercentage !== null && p.twelfthPercentage !== '') {
         const pct = Number(p.twelfthPercentage);
         if (!isNaN(pct)) {
-          const base200 = Math.min(200, Math.max(70, Math.round((pct / 100) * 200)));
-          u.twelfth.marks = {
-            french: String(Math.min(200, Math.round(base200 * 0.98))),
-            english: String(Math.min(200, Math.round(base200 * 0.97))),
-            physics: String(Math.min(200, Math.round(base200 * 1.01))),
-            chemistry: String(Math.min(200, Math.round(base200 * 0.99))),
-            biology: String(Math.min(200, Math.round(base200 * 0.96))),
-            mathematics: String(Math.min(200, Math.round(base200 * 1.02)))
-          };
+          const distributed = distributeMarksForPercentage(pct, 6, 200, 70);
+          if (distributed) {
+            u.twelfth.marks = {
+              french: String(distributed[0]),
+              english: String(distributed[1]),
+              physics: String(distributed[2]),
+              chemistry: String(distributed[3]),
+              biology: String(distributed[4]),
+              mathematics: String(distributed[5])
+            };
+          }
         }
       }
 
@@ -340,9 +383,94 @@ export const CertificateGeneratorPage = () => {
     }));
   };
 
+  // Live marks and percentage calculations for 10th
+  const tenthTotal = Object.values(fields.tenth.marks || {}).reduce((acc, curr) => acc + Number(curr || 0), 0);
+  const tenthMax = (Object.keys(fields.tenth.marks || {}).length || 5) * 100;
+  const tenthPercentage = tenthMax > 0 ? (tenthTotal / tenthMax) * 100 : 0;
+  const tenthProfilePct = profile?.tenthPercentage !== undefined && profile?.tenthPercentage !== null && profile?.tenthPercentage !== '' ? Number(profile.tenthPercentage) : null;
+  const tenthMismatch = tenthProfilePct !== null && Math.abs(tenthPercentage - tenthProfilePct) > 0.05;
+
+  // Live marks and percentage calculations for 12th
+  const twelfthTotal = Object.values(fields.twelfth.marks || {}).reduce((acc, curr) => acc + Number(curr || 0), 0);
+  const twelfthMax = (Object.keys(fields.twelfth.marks || {}).length || 6) * 200;
+  const twelfthPercentage = twelfthMax > 0 ? (twelfthTotal / twelfthMax) * 100 : 0;
+  const twelfthProfilePct = profile?.twelfthPercentage !== undefined && profile?.twelfthPercentage !== null && profile?.twelfthPercentage !== '' ? Number(profile.twelfthPercentage) : null;
+  const twelfthMismatch = twelfthProfilePct !== null && Math.abs(twelfthPercentage - twelfthProfilePct) > 0.05;
+
+  const handleSyncTenthWithProfile = () => {
+    if (tenthProfilePct !== null) {
+      const distributed = distributeMarksForPercentage(tenthProfilePct, 5, 100, 35);
+      if (distributed) {
+        setFields(prev => ({
+          ...prev,
+          tenth: {
+            ...prev.tenth,
+            marks: {
+              tamil: String(distributed[0]),
+              english: String(distributed[1]),
+              maths: String(distributed[2]),
+              science: String(distributed[3]),
+              social_science: String(distributed[4])
+            }
+          }
+        }));
+        showToast(`10th marks synchronized to match profile (${tenthProfilePct}% -> ${Math.round((tenthProfilePct/100)*500)}/500)!`, 'success');
+      }
+    }
+  };
+
+  const handleSyncTwelfthWithProfile = () => {
+    if (twelfthProfilePct !== null) {
+      const distributed = distributeMarksForPercentage(twelfthProfilePct, 6, 200, 70);
+      if (distributed) {
+        setFields(prev => ({
+          ...prev,
+          twelfth: {
+            ...prev.twelfth,
+            marks: {
+              french: String(distributed[0]),
+              english: String(distributed[1]),
+              physics: String(distributed[2]),
+              chemistry: String(distributed[3]),
+              biology: String(distributed[4]),
+              mathematics: String(distributed[5])
+            }
+          }
+        }));
+        showToast(`12th marks synchronized to match profile (${twelfthProfilePct}% -> ${Math.round((twelfthProfilePct/100)*1200)}/1200)!`, 'success');
+      }
+    }
+  };
+
+  const handleUpdateProfilePercentage = (key, newPct) => {
+    const val = Number(newPct.toFixed(2));
+    api.put('/profile', { ...profile, [key]: val })
+      .then(res => {
+        setProfile(res.data);
+        showToast(`Profile updated with verified ${key === 'tenthPercentage' ? '10th' : '12th'} percentage: ${val}%!`, 'success');
+      })
+      .catch(err => {
+        console.error(err);
+        showToast('Failed to update profile percentage.', 'error');
+      });
+  };
+
   const handleGenerate = () => {
     setIsSubmitting(true);
-    const activeFields = fields[activeDocType];
+    const activeFields = { ...fields[activeDocType] };
+
+    // Synchronize calculated total marks, maximum marks and percentage
+    if (activeDocType === 'tenth') {
+      activeFields.total_marks = tenthTotal;
+      activeFields.max_marks = tenthMax;
+      activeFields.calculated_percentage = Number(tenthPercentage.toFixed(2));
+      activeFields.percentage = Number(tenthPercentage.toFixed(2));
+    } else if (activeDocType === 'twelfth') {
+      activeFields.total_marks = twelfthTotal;
+      activeFields.max_marks = twelfthMax;
+      activeFields.calculated_percentage = Number(twelfthPercentage.toFixed(2));
+      activeFields.percentage = Number(twelfthPercentage.toFixed(2));
+    }
 
     api.post('/documents/generate', {
       document_type: activeDocType,
@@ -887,6 +1015,57 @@ export const CertificateGeneratorPage = () => {
                       value={fields.tenth.school_name}
                       onChange={(e) => handleFieldChange('tenth', 'school_name', e.target.value)}
                     />
+
+                    {/* Live Marks Summary & Synchronization Card */}
+                    <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-900/70 space-y-2 mt-2">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5">
+                          <ShieldCheck className="w-4 h-4 text-emerald-500" />
+                          <span className="text-xs font-bold text-slate-800 dark:text-slate-100">Marks & Percentage Sync</span>
+                        </div>
+                        <span className="text-xs font-bold text-blue-600 dark:text-blue-400">
+                          {tenthTotal} / {tenthMax} ({tenthPercentage.toFixed(2).replace(/\.00$/, '')}%)
+                        </span>
+                      </div>
+
+                      <div className="text-[11px] text-slate-600 dark:text-slate-400 flex items-center justify-between">
+                        <span>Profile 10th Percentage:</span>
+                        <span className="font-semibold text-slate-800 dark:text-slate-200">
+                          {tenthProfilePct !== null ? `${tenthProfilePct}%` : 'Not set in profile'}
+                        </span>
+                      </div>
+
+                      {tenthMismatch ? (
+                        <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-400 text-[11px] space-y-1.5">
+                          <div className="flex items-center gap-1.5 font-medium">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                            <span>Mismatch: Certificate shows {tenthPercentage.toFixed(2)}% while profile has {tenthProfilePct}%.</span>
+                          </div>
+                          <div className="flex items-center gap-2 pt-1 flex-wrap">
+                            <button
+                              type="button"
+                              onClick={handleSyncTenthWithProfile}
+                              className="px-2.5 py-1 text-[10px] font-semibold rounded bg-amber-500 hover:bg-amber-600 text-white transition-colors"
+                            >
+                              Sync to Profile ({tenthProfilePct}%)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateProfilePercentage('tenthPercentage', tenthPercentage)}
+                              className="px-2.5 py-1 text-[10px] font-semibold rounded bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 transition-colors"
+                            >
+                              Update Profile to {tenthPercentage.toFixed(2)}%
+                            </button>
+                          </div>
+                        </div>
+                      ) : tenthProfilePct !== null ? (
+                        <div className="flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400">
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Exact mathematical match with student profile ({tenthProfilePct}%)</span>
+                        </div>
+                      ) : null}
+                    </div>
+
                     <h3 className="text-xs font-bold text-indigo-500 mt-2">Subject Scores (Max 100 per subject)</h3>
                     <div className="grid grid-cols-2 gap-2">
                       {Object.keys(fields.tenth.marks).map(subject => (
@@ -929,6 +1108,57 @@ export const CertificateGeneratorPage = () => {
                       value={fields.twelfth.school_name}
                       onChange={(e) => handleFieldChange('twelfth', 'school_name', e.target.value)}
                     />
+
+                    {/* Live Marks Summary & Synchronization Card */}
+                    <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-900/70 space-y-2 mt-2">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5">
+                          <ShieldCheck className="w-4 h-4 text-emerald-500" />
+                          <span className="text-xs font-bold text-slate-800 dark:text-slate-100">Marks & Percentage Sync</span>
+                        </div>
+                        <span className="text-xs font-bold text-blue-600 dark:text-blue-400">
+                          {twelfthTotal} / {twelfthMax} ({twelfthPercentage.toFixed(2).replace(/\.00$/, '')}%)
+                        </span>
+                      </div>
+
+                      <div className="text-[11px] text-slate-600 dark:text-slate-400 flex items-center justify-between">
+                        <span>Profile 12th Percentage:</span>
+                        <span className="font-semibold text-slate-800 dark:text-slate-200">
+                          {twelfthProfilePct !== null ? `${twelfthProfilePct}%` : 'Not set in profile'}
+                        </span>
+                      </div>
+
+                      {twelfthMismatch ? (
+                        <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-400 text-[11px] space-y-1.5">
+                          <div className="flex items-center gap-1.5 font-medium">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                            <span>Mismatch: Certificate shows {twelfthPercentage.toFixed(2)}% while profile has {twelfthProfilePct}%.</span>
+                          </div>
+                          <div className="flex items-center gap-2 pt-1 flex-wrap">
+                            <button
+                              type="button"
+                              onClick={handleSyncTwelfthWithProfile}
+                              className="px-2.5 py-1 text-[10px] font-semibold rounded bg-amber-500 hover:bg-amber-600 text-white transition-colors"
+                            >
+                              Sync to Profile ({twelfthProfilePct}%)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateProfilePercentage('twelfthPercentage', twelfthPercentage)}
+                              className="px-2.5 py-1 text-[10px] font-semibold rounded bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 transition-colors"
+                            >
+                              Update Profile to {twelfthPercentage.toFixed(2)}%
+                            </button>
+                          </div>
+                        </div>
+                      ) : twelfthProfilePct !== null ? (
+                        <div className="flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400">
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Exact mathematical match with student profile ({twelfthProfilePct}%)</span>
+                        </div>
+                      ) : null}
+                    </div>
+
                     <h3 className="text-xs font-bold text-indigo-500 mt-2">Subject Scores (Max 200 per subject)</h3>
                     <div className="grid grid-cols-2 gap-2">
                       {Object.keys(fields.twelfth.marks).map(subject => (
@@ -1680,12 +1910,12 @@ export const CertificateGeneratorPage = () => {
                       ))}
                       <tr className="bg-slate-100 font-bold">
                         <td className="border border-slate-400 p-1">TOTAL</td>
-                        <td className="border border-slate-400 p-1">{Object.keys(fields.tenth.marks).length * 100}</td>
+                        <td className="border border-slate-400 p-1">{tenthMax}</td>
                         <td className="border border-slate-400 p-1 text-blue-700">
-                          {Object.values(fields.tenth.marks).reduce((acc, curr) => acc + Number(curr || 0), 0)}
+                          {tenthTotal}
                         </td>
                         <td className="border border-slate-400 p-1">
-                          {((Object.values(fields.tenth.marks).reduce((acc, curr) => acc + Number(curr || 0), 0) / (Object.keys(fields.tenth.marks).length * 100)) * 100).toFixed(1)}%
+                          {tenthPercentage.toFixed(2).replace(/\.00$/, '')}%
                         </td>
                       </tr>
                     </tbody>
@@ -1742,12 +1972,12 @@ export const CertificateGeneratorPage = () => {
                       ))}
                       <tr className="bg-slate-100 font-bold">
                         <td className="border border-slate-400 p-1">TOTAL</td>
-                        <td className="border border-slate-400 p-1">{Object.keys(fields.twelfth.marks).length * 200}</td>
+                        <td className="border border-slate-400 p-1">{twelfthMax}</td>
                         <td className="border border-slate-400 p-1 text-blue-700">
-                          {Object.values(fields.twelfth.marks).reduce((acc, curr) => acc + Number(curr || 0), 0)}
+                          {twelfthTotal}
                         </td>
                         <td className="border border-slate-400 p-1">
-                          {((Object.values(fields.twelfth.marks).reduce((acc, curr) => acc + Number(curr || 0), 0) / (Object.keys(fields.twelfth.marks).length * 200)) * 100).toFixed(1)}%
+                          {twelfthPercentage.toFixed(2).replace(/\.00$/, '')}%
                         </td>
                       </tr>
                     </tbody>

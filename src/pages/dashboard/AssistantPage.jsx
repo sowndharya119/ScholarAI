@@ -9,6 +9,7 @@ import { useLanguage } from '../../context/LanguageContext';
 import { VoiceInput } from '../../components/VoiceInput';
 import { VoiceOutput } from '../../components/VoiceOutput';
 import api from '../../services/api';
+import { ChatMarkdown, renderInlineMarkdown } from '../../components/MarkdownRenderer';
 import {
   GraduationCap,
   ArrowLeft,
@@ -240,271 +241,39 @@ export const AssistantPage = () => {
               </div>
             )}
 
-            {messages.map((msg, idx) => {
-              const renderMessageText = (txt) => {
-                if (!txt) return null;
-
-                const lines = txt.split('\n');
-                
-                const badgeElements = [];
-                const bodyElements = [];
-                const sourceElements = [];
-                const buttonElements = [];
-                
-                let tableHeaders = null;
-                let tableRows = [];
-                let inTable = false;
-                let listItems = [];
-                let inList = false;
-
-                const renderTable = (headers, rows, key) => (
-                  <div key={key} className="my-3 overflow-x-auto rounded-xl border border-slate-300/80 dark:border-white/10 shadow-sm">
-                    <table className="w-full text-[11px] text-left border-collapse bg-slate-50 dark:bg-slate-950/60">
-                      <thead>
-                        <tr className="bg-slate-200/90 dark:bg-slate-900/80 text-slate-900 dark:text-sky-200 border-b border-slate-300 dark:border-white/10">
-                          {headers.map((h, i) => (
-                            <th key={i} className="px-3 py-2 font-black uppercase tracking-wider">{h}</th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {rows.map((row, rowIndex) => (
-                          <tr key={rowIndex} className="border-b border-slate-200 dark:border-white/5 hover:bg-slate-100 dark:hover:bg-white/5 transition-colors">
-                            {row.map((cell, cellIndex) => (
-                              <td key={cellIndex} className="px-3 py-2 font-bold text-slate-900 dark:text-slate-100">{cell}</td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                );
-
-                const renderList = (items, key) => (
-                  <ul key={key} className="my-2.5 space-y-2 text-slate-900 dark:text-slate-100 font-bold text-xs list-none pl-1">
-                    {items.map((it, i) => {
-                      // Support red/yellow status indicator dots
-                      let dotColor = "bg-amber-500";
-                      if (it.toLowerCase().includes('sona') || it.toLowerCase().includes('deadline is 2026-08-25') || it.toLowerCase().includes('red')) {
-                        dotColor = "bg-rose-500";
-                      }
-                      return (
-                        <li key={i} className="flex items-start gap-2.5 leading-relaxed">
-                          <span className={`w-2 h-2 rounded-full ${dotColor} shrink-0 mt-1.5`}></span>
-                          <span>{it}</span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                );
-
-                for (let idx = 0; idx < lines.length; idx++) {
-                  const line = lines[idx].trim();
-
-                  // Table Parsing
-                  if (line.startsWith('|')) {
-                    inTable = true;
-                    if (inList && listItems.length > 0) {
-                      bodyElements.push(renderList(listItems, `list-${idx}`));
-                      listItems = [];
-                      inList = false;
-                    }
-                    const cells = line.split('|').map(c => c.trim()).filter((_, i, arr) => i > 0 && i < arr.length - 1);
-                    if (line.includes('---')) {
-                      continue;
-                    }
-                    if (!tableHeaders) {
-                      tableHeaders = cells;
-                    } else {
-                      tableRows.push(cells);
-                    }
-                    continue;
-                  } else {
-                    if (inTable) {
-                      if (tableHeaders && tableRows.length > 0) {
-                        bodyElements.push(renderTable(tableHeaders, tableRows, `table-${idx}`));
-                      }
-                      tableHeaders = null;
-                      tableRows = [];
-                      inTable = false;
-                    }
-                  }
-
-                  // Checkmark Badges (top bar status indicators)
-                  if (line.startsWith('✔') || line.startsWith('✓')) {
-                    const cleanBadge = line.replace(/^[✔✓]\s*/, '');
-                    badgeElements.push(
-                      <div key={`badge-${idx}`} className="flex items-center gap-1 text-[10px] font-black text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">
-                        <span className="text-emerald-600 dark:text-emerald-400 font-black">✔</span>
-                        <span>{cleanBadge}</span>
-                      </div>
-                    );
-                    continue;
-                  }
-
-                  // Bullet Lists
-                  if (line.startsWith('-') || line.startsWith('•') || line.startsWith('*')) {
-                    inList = true;
-                    const cleanText = line.replace(/^[-•*]\s*/, '');
-                    listItems.push(cleanText);
-                    continue;
-                  } else {
-                    if (inList) {
-                      bodyElements.push(renderList(listItems, `list-${idx}`));
-                      listItems = [];
-                      inList = false;
-                    }
-                  }
-
-                  // Action Buttons (Outside/Below card)
-                  if (line.startsWith('[') && line.endsWith(']')) {
-                    const buttons = line.split(']').map(b => b.replace('[', '').trim()).filter(Boolean);
-                    buttons.forEach((btnText, i) => {
-                      if (btnText.toLowerCase().includes('certificate generator')) {
-                        return; // Exclude certificate generator button
-                      }
-                      buttonElements.push(
-                        <button
-                          key={`${idx}-${i}`}
-                          onClick={() => {
-                            const lower = btnText.toLowerCase();
-                            if (lower.includes('upload document') || lower.includes('upload') || lower.includes('documents') || lower.includes('document')) {
-                              navigate('/dashboard/documents');
-                            } else if (lower.includes('edit profile') || lower.includes('improve my profile') || lower.includes('profile')) {
-                              navigate('/dashboard/profile');
-                            } else if (lower.includes('check eligibility') || lower.includes('eligibility') || lower.includes('eligible scholarships')) {
-                              navigate('/dashboard/eligibility');
-                            } else if (lower.includes('view deadline') || lower.includes('deadlines') || lower.includes('compare') || lower.includes('scholarship')) {
-                              navigate('/dashboard/scholarships');
-                            } else {
-                              handleSend(btnText);
-                            }
-                          }}
-                          className="px-4 py-2 rounded-full bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white font-black text-[11px] flex items-center gap-1 shadow-md hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer border-none"
-                        >
-                          <span>{btnText}</span>
-                        </button>
-                      );
-                    });
-                    continue;
-                  }
-
-                  // Sources
-                  if (line.includes('SOURCES & GROUNDING RULES:') || line.startsWith('📖') || line.toLowerCase().startsWith('source:')) {
-                    const cleanSource = line.replace(/^📖\s*/, '').replace(/SOURCES & GROUNDING RULES:?/i, '').replace(/^Sources?:?/i, '').trim();
-                    if (cleanSource) {
-                      const urlMatch = cleanSource.match(/(https?:\/\/[^\s\)]+)/i);
-                      const url = urlMatch ? urlMatch[1] : null;
-                      const displayText = url ? cleanSource.replace(url, '').replace(/[—\-–\(\)]+$/, '').trim() : cleanSource;
-
-                      sourceElements.push(
-                        <div key={`source-${idx}`} className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-sky-50/80 dark:bg-slate-950/60 border border-sky-200/80 dark:border-white/10 text-xs font-bold text-slate-800 dark:text-sky-200">
-                          <div className="flex items-center gap-2">
-                            <BookOpen className="w-3.5 h-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
-                            <span>{displayText || cleanSource}</span>
-                          </div>
-                          {url && (
-                            <a
-                              href={url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-[10px] text-sky-600 dark:text-sky-400 hover:underline font-black flex items-center gap-0.5 shrink-0"
-                            >
-                              Visit Source ↗
-                            </a>
-                          )}
-                        </div>
-                      );
-                    }
-                    continue;
-                  }
-
-                  // Default text paragraph
-                  if (line !== '') {
-                    bodyElements.push(
-                      <p key={`text-${idx}`} className="text-slate-900 dark:text-slate-100 font-bold text-xs leading-relaxed">
-                        {line}
-                      </p>
-                    );
-                  }
-                }
-
-                if (inTable && tableHeaders && tableRows.length > 0) {
-                  bodyElements.push(renderTable(tableHeaders, tableRows, 'table-final'));
-                }
-                if (inList && listItems.length > 0) {
-                  bodyElements.push(renderList(listItems, 'list-final'));
-                }
-
-                return (
-                  <div className="flex flex-col gap-2.5">
-                    {/* Top status bar */}
-                    {badgeElements.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 p-2 px-3 rounded-xl bg-slate-100 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-900 shadow-inner">
-                        {badgeElements.map((b, i) => (
-                          <React.Fragment key={i}>
-                            {i > 0 && <span className="text-slate-400 dark:text-slate-700 font-bold select-none">•</span>}
-                            {b}
-                          </React.Fragment>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* AI Response Bubble: Solid crisp background with dark bold readable text in light mode, sleek glowing dark in dark mode */}
-                    <div className="bg-slate-50/95 dark:bg-slate-900/90 text-slate-900 dark:text-slate-100 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-md flex flex-col gap-3">
-                      {bodyElements}
-
-                      {/* Source grounding block */}
-                      {sourceElements.length > 0 && (
-                        <div className="mt-1 pt-3.5 border-t border-slate-200 dark:border-white/10 flex flex-col gap-2">
-                          <span className="text-[9px] font-black text-slate-600 dark:text-sky-300 uppercase tracking-widest block">Sources & Grounding Rules:</span>
-                          {sourceElements}
-                        </div>
-                      )}
+            {messages.map((msg, idx) => (
+              <div
+                key={idx}
+                className={`flex gap-3 max-w-[85%] ${msg.sender === 'user' ? 'ml-auto flex-row-reverse' : ''}`}
+              >
+                <div className={`p-2 h-9 w-9 rounded-xl flex items-center justify-center shrink-0 ${
+                  msg.sender === 'user' ? 'bg-indigo-500/10 text-indigo-500' : 'bg-sky-500/10 text-sky-500'
+                }`}>
+                  {msg.sender === 'user' ? <User className="w-4.5 h-4.5" /> : <Sparkles className="w-4.5 h-4.5" />}
+                </div>
+                <div className="flex-1 overflow-hidden">
+                  {msg.sender === 'user' ? (
+                    <div className="p-4 rounded-2xl text-xs shadow-sm bg-gradient-to-r from-purple-500 to-indigo-600 text-white rounded-tr-none font-bold">
+                      <p className="whitespace-pre-wrap">{renderInlineMarkdown(msg.text)}</p>
                     </div>
-
-                    {/* Action buttons (placed outside the bubble card) */}
-                    {buttonElements.length > 0 && (
-                      <div className="flex flex-wrap gap-2.5 mt-1.5 pl-0.5">
-                        {buttonElements}
-                      </div>
+                  ) : (
+                    <ChatMarkdown
+                      content={msg.text}
+                      onAction={handleSend}
+                      navigate={navigate}
+                    />
+                  )}
+                  <div className={`flex items-center gap-2 mt-1.5 ${msg.sender === 'user' ? 'justify-end' : 'justify-between'}`}>
+                    {msg.sender !== 'user' && (
+                      <VoiceOutput text={msg.text} />
                     )}
-                  </div>
-                );
-              };
-
-              return (
-                <div
-                  key={idx}
-                  className={`flex gap-3 max-w-[85%] ${msg.sender === 'user' ? 'ml-auto flex-row-reverse' : ''}`}
-                >
-                  <div className={`p-2 h-9 w-9 rounded-xl flex items-center justify-center shrink-0 ${
-                    msg.sender === 'user' ? 'bg-indigo-500/10 text-indigo-500' : 'bg-sky-500/10 text-sky-500'
-                  }`}>
-                    {msg.sender === 'user' ? <User className="w-4.5 h-4.5" /> : <Sparkles className="w-4.5 h-4.5" />}
-                  </div>
-                  <div>
-                    {msg.sender === 'user' ? (
-                      <div className="p-4 rounded-2xl text-xs shadow-sm bg-gradient-to-r from-purple-500 to-indigo-600 text-white rounded-tr-none font-bold">
-                        <p className="whitespace-pre-wrap">{msg.text}</p>
-                      </div>
-                    ) : (
-                      <>
-                        {renderMessageText(msg.text)}
-                      </>
-                    )}
-                    <div className={`flex items-center gap-2 mt-1 ${msg.sender === 'user' ? 'justify-end' : 'justify-between'}`}>
-                      {msg.sender !== 'user' && (
-                        <VoiceOutput text={msg.text} />
-                      )}
-                      <span className="block text-[9px] font-bold text-slate-400">
-                        {msg.time}
-                      </span>
-                    </div>
+                    <span className="block text-[9px] font-bold text-slate-400">
+                      {msg.time}
+                    </span>
                   </div>
                 </div>
-              );
-            })}
+              </div>
+            ))}
 
             {loading && (
               <div className="flex gap-3 max-w-[85%]">

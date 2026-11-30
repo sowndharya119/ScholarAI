@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../components/Toast';
@@ -9,6 +9,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { useSupervisorAutopilot } from '../hooks/useSupervisorAutopilot';
 import { useScholarshipJourney } from '../hooks/useScholarshipJourney';
 import { StudentJourneyCard } from '../components/StudentJourneyCard';
+import api from '../services/api';
 import {
   GraduationCap,
   LogOut,
@@ -22,14 +23,93 @@ import {
   TrendingUp,
   Wand2,
   Compass,
-  ArrowRight
+  ArrowRight,
+  Mail,
+  ShieldCheck,
+  CheckCircle2,
+  X,
+  KeyRound,
+  Loader2
 } from 'lucide-react';
 
 export const DashboardPage = () => {
   const { t } = useLanguage();
-  const { user, logout } = useAuth();
+  const { user, logout, updateUser } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
+
+  // Email OTP Verification States
+  const [showOtpModal, setShowOtpModal] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpSending, setOtpSending] = useState(false);
+  const [otpVerifying, setOtpVerifying] = useState(false);
+  const [otpSent, setOtpSent] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
+  const [otpError, setOtpError] = useState('');
+  const [otpSuccess, setOtpSuccess] = useState('');
+
+  // Handle countdown timer for OTP resend cooldown
+  useEffect(() => {
+    let timer;
+    if (cooldown > 0) {
+      timer = setInterval(() => {
+        setCooldown(prev => prev - 1);
+      }, 1000);
+    }
+    return () => clearInterval(timer);
+  }, [cooldown]);
+
+  const handleSendOtp = async () => {
+    setOtpSending(true);
+    setOtpError('');
+    setOtpSuccess('');
+    try {
+      const res = await api.post('/auth/send-otp', { email: user?.email });
+      setOtpSent(true);
+      setCooldown(res.data?.cooldown_seconds || 60);
+      setOtpSuccess(res.data?.message || 'Verification code dispatched to your email!');
+      showToast('Verification code dispatched via Brevo!', 'info');
+    } catch (err) {
+      const msg = err.response?.data?.detail || 'Failed to dispatch verification code. Please try again.';
+      setOtpError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setOtpSending(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e) => {
+    e.preventDefault();
+    if (!otpCode || otpCode.trim().length !== 6) {
+      setOtpError('Please enter a valid 6-digit verification code.');
+      return;
+    }
+    setOtpVerifying(true);
+    setOtpError('');
+    try {
+      const res = await api.post('/auth/verify-otp', {
+        email: user?.email,
+        otp: otpCode.trim()
+      });
+      setOtpSuccess(res.data?.message || 'Email verified successfully!');
+      showToast('Email verified successfully! 🛡️', 'success');
+      if (updateUser) {
+        updateUser({ is_email_verified: true });
+      }
+      setTimeout(() => {
+        setShowOtpModal(false);
+        setOtpCode('');
+        setOtpSent(false);
+        setOtpSuccess('');
+      }, 1500);
+    } catch (err) {
+      const msg = err.response?.data?.detail || 'Invalid or expired code. Please try again.';
+      setOtpError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setOtpVerifying(false);
+    }
+  };
 
   // Centralized Automated Scholarship Journey Engine
   const journey = useScholarshipJourney();
@@ -183,9 +263,28 @@ export const DashboardPage = () => {
         <div className="mb-5 p-5 sm:p-6 rounded-2xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-slate-200/80 dark:border-slate-800 shadow-sm animate-slide-up relative overflow-hidden">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
             <div className="max-w-2xl">
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-sky-500/10 dark:bg-sky-500/20 text-sky-600 dark:text-sky-400 text-[11px] font-bold mb-2 border border-sky-500/20">
-                <Sparkles className="w-3 h-3" />
-                <span>Student Portal</span>
+              <div className="flex flex-wrap items-center gap-2 mb-2">
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-sky-500/10 dark:bg-sky-500/20 text-sky-600 dark:text-sky-400 text-[11px] font-bold border border-sky-500/20">
+                  <Sparkles className="w-3 h-3" />
+                  <span>Student Portal</span>
+                </div>
+                {(user?.is_email_verified || user?.auth_provider === 'google') ? (
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/10 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-[11px] font-bold border border-emerald-500/20">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+                    <span>Email Verified</span>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => {
+                      setShowOtpModal(true);
+                      if (!otpSent) handleSendOtp();
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/15 hover:bg-amber-500/25 text-amber-600 dark:text-amber-400 text-[11px] font-bold border border-amber-500/30 transition-all cursor-pointer"
+                  >
+                    <Mail className="w-3 h-3 text-amber-500" />
+                    <span>Verify Email (OTP)</span>
+                  </button>
+                )}
               </div>
               <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white mb-1">
                 {t('welcome', 'Welcome back')}, <span className="bg-clip-text text-transparent bg-gradient-to-r from-sky-500 to-indigo-600 dark:from-sky-400 dark:to-indigo-400">{user?.fullName || 'Student'}</span> 👋
@@ -214,6 +313,36 @@ export const DashboardPage = () => {
             </div>
           </div>
         </div>
+
+        {/* Email Verification Alert Banner (Suppressed for Google Authenticated Users) */}
+        {!user?.is_email_verified && user?.auth_provider !== 'google' && (
+          <div className="mb-5 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-slide-up">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center flex-shrink-0">
+                <Mail className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h4 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">Email Verification Required</h4>
+                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-600 dark:text-amber-400 font-mono">Pending</span>
+                </div>
+                <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                  Verify <strong className="text-slate-800 dark:text-slate-200">{user?.email || 'your email'}</strong> with a secure 6-digit OTP to receive instant application acceptance and deadline alerts.
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => {
+                setShowOtpModal(true);
+                if (!otpSent) handleSendOtp();
+              }}
+              className="self-start sm:self-auto px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-bold text-xs shadow-md shadow-amber-500/20 transition-all hover:scale-[1.01] active:scale-[0.99] cursor-pointer whitespace-nowrap flex items-center gap-1.5"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              <span>Verify with OTP ↗</span>
+            </button>
+          </div>
+        )}
 
         {/* 🎯 What's Next? Student Guidance Journey Card */}
         <StudentJourneyCard journey={journey} />
@@ -328,6 +457,101 @@ export const DashboardPage = () => {
           })}
         </div>
       </main>
+
+      {/* Interactive Email OTP Verification Modal */}
+      {showOtpModal && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-fade-in">
+          <div className="max-w-md w-full bg-[#0a1122] border border-slate-800 rounded-3xl p-6 text-white shadow-2xl relative animate-scale-up">
+            <div className="flex items-start justify-between pb-4 border-b border-slate-800/80 mb-5">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-sky-950/80 border border-sky-800/50 text-sky-400">
+                  <Mail className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-white">Email Verification</h3>
+                  <p className="text-xs text-slate-400">{user?.email}</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowOtpModal(false)}
+                className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition-all cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {otpSuccess ? (
+              <div className="p-5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-center space-y-2 mb-4 animate-fade-in">
+                <div className="w-12 h-12 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto">
+                  <CheckCircle2 className="w-6 h-6" />
+                </div>
+                <h4 className="text-sm font-bold text-emerald-400">Email Verified!</h4>
+                <p className="text-xs text-slate-300">{otpSuccess}</p>
+              </div>
+            ) : (
+              <form onSubmit={handleVerifyOtp} className="space-y-4">
+                <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 text-xs text-slate-300">
+                  <p>
+                    We dispatch a secure single-use 6-digit code via <strong>Brevo Transactional Email</strong> to:
+                  </p>
+                  <p className="font-mono text-sky-400 font-bold mt-1 text-sm">{user?.email}</p>
+                  <p className="text-[11px] text-slate-500 mt-1">Valid for 5 minutes • Single-use invalidation</p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
+                    Enter 6-Digit Verification Code
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={6}
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
+                    placeholder="••••••"
+                    className="w-full py-3 px-4 rounded-xl bg-slate-900 border border-slate-700 focus:border-sky-500 text-white font-mono text-center text-2xl tracking-[12px] placeholder:tracking-normal placeholder:text-slate-600 focus:outline-none transition-all"
+                    autoFocus
+                  />
+                </div>
+
+                {otpError && (
+                  <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs font-medium">
+                    ⚠️ {otpError}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between text-xs pt-1">
+                  <button
+                    type="button"
+                    disabled={otpSending || cooldown > 0}
+                    onClick={handleSendOtp}
+                    className="text-sky-400 hover:text-sky-300 disabled:text-slate-500 font-semibold cursor-pointer disabled:cursor-not-allowed transition-colors"
+                  >
+                    {otpSending ? 'Sending...' : cooldown > 0 ? `Resend Code in ${cooldown}s` : 'Resend Code'}
+                  </button>
+                  <span className="text-[11px] text-slate-500">Expires in 5m</span>
+                </div>
+
+                <div className="pt-2 flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowOtpModal(false)}
+                    className="flex-1 py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs transition-all cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={otpVerifying || otpCode.length !== 6}
+                    className="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-600 hover:to-indigo-700 disabled:opacity-50 text-white font-bold text-xs shadow-md shadow-sky-500/20 transition-all cursor-pointer disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                  >
+                    {otpVerifying ? 'Verifying...' : 'Confirm Code →'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Footer */}
       <footer className="w-full py-4 text-center text-xs text-slate-500 border-t border-slate-200/60 dark:border-slate-800/60 z-10 relative">

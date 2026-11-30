@@ -33,12 +33,14 @@ import {
   Globe
 } from 'lucide-react';
 import AdaptiveRpaVerificationModal from '../../components/AdaptiveRpaVerificationModal';
+import ScholarshipPrioritizationView from '../../components/ScholarshipPrioritizationView';
 
 export const RecommendationsPage = () => {
   const { showToast } = useToast();
   const navigate = useNavigate();
 
   const [activeReasoning, setActiveReasoning] = useState(null);
+  const [viewMode, setViewMode] = useState('grid'); // 'grid' | 'prioritization'
   const [verifyingSch, setVerifyingSch] = useState(null);
   const [scholarships, setScholarships] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -51,9 +53,20 @@ export const RecommendationsPage = () => {
     if (!sch) return;
 
     const schName = cleanEnglishText(sch.scholarship_name || 'Scholarship');
-    // Launch the in-app Adaptive RPA Verification modal to run Google research and show MySQL vs Google comparison
+    const deadlineYear = (sch.deadline && sch.deadline.match(/20\d{2}/)) ? sch.deadline.match(/20\d{2}/)[0] : '2025';
+    const query = `"${schName}" eligibility criteria official application portal ${deadlineYear}`;
+    const googleUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}`;
+
+    // 1. Physically launch a real new Google Chrome window for the search
+    try {
+      window.open(googleUrl, '_blank', 'noopener,noreferrer');
+    } catch (e) {
+      console.warn('Window open popup blocked:', e);
+    }
+
+    // 2. Open the in-app verification tracking modal
     setVerifyingSch(sch);
-    showToast(`Running Google RPA verification for "${schName}"...`, 'info');
+    showToast(`Launched new Chrome window & running verification for "${schName}"...`, 'info');
   };
 
   // States for the Application Wizard
@@ -554,7 +567,7 @@ export const RecommendationsPage = () => {
       {/* Main Container */}
       <main className="flex-grow w-full max-w-7xl mx-auto px-6 py-8 relative z-10">
         
-        {/* Title */}
+        {/* Title & View Switcher */}
         <div className="mb-8 animate-slide-up flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
           <div>
             <h1 className="text-2xl font-black text-slate-900 dark:text-white mb-2">Recommended Scholarships</h1>
@@ -562,8 +575,38 @@ export const RecommendationsPage = () => {
               Ranked matches compiled by our Recommendation Agent using your academic and verification logs.
             </p>
           </div>
-          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-bold uppercase tracking-wider">
-            <Sparkles className="w-3.5 h-3.5" /> AI Engine Active
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center bg-slate-100 dark:bg-slate-900 p-1 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+              <button
+                type="button"
+                onClick={() => setViewMode('grid')}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                  viewMode === 'grid'
+                    ? 'bg-white dark:bg-slate-800 text-indigo-600 dark:text-white shadow-sm'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white'
+                }`}
+              >
+                <Award className="w-3.5 h-3.5" />
+                <span>Matching Grid</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('prioritization')}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                  viewMode === 'prioritization'
+                    ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white'
+                }`}
+              >
+                <TrendingUp className="w-3.5 h-3.5" />
+                <span>Acceptance &amp; Effort Calculator</span>
+              </button>
+            </div>
+
+            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-bold uppercase tracking-wider">
+              <Sparkles className="w-3.5 h-3.5" /> AI Engine Active
+            </div>
           </div>
         </div>
 
@@ -583,6 +626,8 @@ export const RecommendationsPage = () => {
               <RefreshCw className="w-3.5 h-3.5" /> Try Again
             </button>
           </div>
+        ) : viewMode === 'prioritization' ? (
+          <ScholarshipPrioritizationView onApply={handleApplyClick} />
         ) : (
           <div className="space-y-8 animate-slide-up">
             

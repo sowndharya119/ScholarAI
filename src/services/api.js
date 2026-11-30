@@ -63,5 +63,8 @@ export const recordManualDocumentAccess = (document_type) =>
 export const verifyDocument = (document_type) =>
   api.post(`/documents/${document_type}/verify`);
 
+export const getScholarshipPrioritization = () =>
+  api.get('/scholarships/prioritized-analysis');
+
 export default api;
 

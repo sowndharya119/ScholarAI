@@ -11,6 +11,7 @@ import {
   Search,
   Filter,
   Eye,
+  EyeOff,
   RefreshCw,
   LogOut,
   Calendar,
@@ -33,7 +34,15 @@ import {
   Check,
   AlertTriangle,
   FileSearch,
-  Maximize2
+  Maximize2,
+  Bell,
+  Send,
+  Timer,
+  BellRing,
+  LayoutGrid,
+  List,
+  Activity,
+  UserCheck
 } from 'lucide-react';
 import { GlassCard } from '../../components/GlassCard';
 import { ThemeToggle } from '../../components/ThemeToggle';
@@ -70,6 +79,10 @@ export const AdminDashboard = () => {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
+  // Feature 1: Blind-Review & Bias-Mitigation Mode State
+  const [blindReviewMode, setBlindReviewMode] = useState(false);
+  const [viewMode, setViewMode] = useState('cards'); // 'cards' | 'table'
+
   // Application Modal & Decision State
   const [selectedApp, setSelectedApp] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -86,6 +99,21 @@ export const AdminDashboard = () => {
 
   // Document Preview Modal State
   const [previewDoc, setPreviewDoc] = useState(null); // { url, filename, type }
+
+  // Deadlines & Automated Notifications State
+  const [deadlines, setDeadlines] = useState([]);
+  const [isAuditingDeadlines, setIsAuditingDeadlines] = useState(false);
+  const [deadlineSearch, setDeadlineSearch] = useState('');
+  const [deadlineFilter, setDeadlineFilter] = useState('ALL'); // ALL, ACTIVE, EXPIRING_SOON, EXPIRED
+  const [testEmailModal, setTestEmailModal] = useState({
+    isOpen: false,
+    toEmail: 'srinagapriya5@gmail.com',
+    notificationType: 'DEADLINE_3_DAYS',
+    scholarshipName: 'Central Sector Scheme of Scholarship (CSSS)',
+    deadline: '31 October 2026',
+    studentName: 'Applicant Candidate',
+    isSending: false
+  });
 
   // Clean currency and mojibake symbols
   const cleanCurrency = (text) => {
@@ -120,18 +148,20 @@ export const AdminDashboard = () => {
   };
 
   // Fetch all initial admin data
-  const fetchDashboardData = async (showRefreshToast = false) => {
+  const fetchDashboardData = async (showRefreshToast = false, isBlind = blindReviewMode) => {
     try {
       setIsRefreshing(true);
-      const [statsRes, appsRes, studentsRes] = await Promise.all([
+      const [statsRes, appsRes, studentsRes, deadlinesRes] = await Promise.all([
         api.get('/admin/stats'),
-        api.get('/admin/applications'),
-        api.get('/admin/students')
+        api.get('/admin/applications', { params: { blind_review: isBlind } }),
+        api.get('/admin/students'),
+        api.get('/admin/scholarships/deadlines').catch(() => ({ data: { deadlines: [] } }))
       ]);
 
       setStats(statsRes.data);
       setApplications(appsRes.data);
       setStudents(studentsRes.data);
+      setDeadlines(deadlinesRes.data?.deadlines || []);
 
       if (showRefreshToast) {
         showToast('Admin dashboard refreshed with live data.', 'success');
@@ -145,6 +175,24 @@ export const AdminDashboard = () => {
     }
   };
 
+  // Feature 1: Toggle Blind-Review & Bias-Mitigation Mode
+  const handleToggleBlindReview = async () => {
+    const nextMode = !blindReviewMode;
+    setBlindReviewMode(nextMode);
+    if (nextMode) {
+      setPreviewDoc(null);
+    }
+    fetchDashboardData(false, nextMode);
+    if (isModalOpen && selectedApp?.id) {
+      handleOpenDetail(selectedApp.id, nextMode);
+    }
+    if (nextMode) {
+      showToast('🛡️ Blind-Review Mode Active: Candidate identities and certificates are hidden.', 'success');
+    } else {
+      showToast('Standard Administrative Review Mode restored. Certificates are now visible.', 'info');
+    }
+  };
+
   useEffect(() => {
     fetchDashboardData();
   }, []);
@@ -155,11 +203,13 @@ export const AdminDashboard = () => {
     navigate('/admin/login');
   };
 
-  // Open Full Detail Modal
-  const handleOpenDetail = async (appId) => {
+  // Open Full Detail Modal (Passes blind_review param for backend-level redaction)
+  const handleOpenDetail = async (appId, isBlind = blindReviewMode) => {
     try {
       setActionLoading(true);
-      const res = await api.get(`/admin/applications/${appId}`);
+      const res = await api.get(`/admin/applications/${appId}`, {
+        params: { blind_review: isBlind }
+      });
       setSelectedApp(res.data);
       setAdminNotes('');
       setIsModalOpen(true);
@@ -325,24 +375,46 @@ export const AdminDashboard = () => {
     });
   }, [applications, statusFilter, searchQuery]);
 
+  // Status counts for filter button badges
+  const statusCounts = useMemo(() => {
+    const counts = {
+      ALL: applications.length,
+      SUBMITTED: 0,
+      'UNDER REVIEW': 0,
+      APPROVED: 0,
+      REJECTED: 0
+    };
+    applications.forEach((a) => {
+      const s = (a.status || '').toUpperCase();
+      if (s === 'APPROVED') counts.APPROVED += 1;
+      else if (s === 'REJECTED') counts.REJECTED += 1;
+      else if (s === 'UNDER REVIEW') counts['UNDER REVIEW'] += 1;
+      else counts.SUBMITTED += 1;
+    });
+    return counts;
+  }, [applications]);
+
   // Helper for Status Badge styling
   const getStatusBadge = (status) => {
     switch (status) {
       case 'Approved':
         return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 shadow-xs">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
             <CheckCircle2 className="w-3.5 h-3.5" /> Approved
           </span>
         );
       case 'Rejected':
         return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/25 shadow-xs">
+            <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
             <XCircle className="w-3.5 h-3.5" /> Rejected
           </span>
         );
       case 'Under Review':
         return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-violet-500/15 text-violet-600 dark:text-violet-400 border border-violet-500/30">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/25 shadow-xs">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
             <Clock className="w-3.5 h-3.5" /> Under Review
           </span>
         );
@@ -351,60 +423,206 @@ export const AdminDashboard = () => {
       case 'Waiting':
       default:
         return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/25 shadow-xs">
+            <span className="w-1.5 h-1.5 rounded-full bg-sky-500" />
             <Clock className="w-3.5 h-3.5" /> Submitted
           </span>
         );
     }
   };
 
+  // Helper for Scholarship Deadline Status Badge
+  const getDeadlineStatusBadge = (status, daysRemaining) => {
+    if (status === 'EXPIRED' || (daysRemaining !== null && daysRemaining !== undefined && daysRemaining < 0)) {
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
+          <XCircle className="w-3 h-3" /> EXPIRED
+        </span>
+      );
+    }
+    if (status === 'EXPIRING_SOON' || (daysRemaining !== null && daysRemaining !== undefined && daysRemaining <= 7)) {
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+          <Clock className="w-3 h-3 animate-pulse" /> EXPIRING SOON
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+        <CheckCircle2 className="w-3 h-3" /> ACTIVE
+      </span>
+    );
+  };
+
+  // Filtered Deadlines Memo
+  const filteredDeadlines = useMemo(() => {
+    return deadlines.filter((item) => {
+      const query = deadlineSearch.toLowerCase().trim();
+      const matchesSearch =
+        !query ||
+        item.scholarship_name?.toLowerCase().includes(query) ||
+        item.provider?.toLowerCase().includes(query) ||
+        item.category?.toLowerCase().includes(query);
+
+      const matchesFilter =
+        deadlineFilter === 'ALL' || item.status === deadlineFilter;
+
+      return matchesSearch && matchesFilter;
+    });
+  }, [deadlines, deadlineSearch, deadlineFilter]);
+
+  // Trigger Automatic Deadline Audit
+  const handleTriggerDeadlineAudit = async () => {
+    try {
+      setIsAuditingDeadlines(true);
+      const res = await api.post('/admin/deadlines/check-now');
+      showToast(
+        `Audit Complete: Processed ${res.data.total_scholarships} scholarships, sent ${res.data.total_emails_sent} notifications (${res.data.total_skipped_duplicates} duplicate notifications skipped).`,
+        'success'
+      );
+      // Reload deadlines
+      const updated = await api.get('/admin/scholarships/deadlines');
+      setDeadlines(updated.data?.deadlines || []);
+    } catch (err) {
+      console.error('Failed to trigger deadline audit:', err);
+      showToast('Failed to run deadline audit. Please check server logs.', 'error');
+    } finally {
+      setIsAuditingDeadlines(false);
+    }
+  };
+
+  // Dispatch Test Email
+  const handleSendTestEmail = async (e) => {
+    e.preventDefault();
+    if (!testEmailModal.toEmail) {
+      showToast('Please provide a recipient email address.', 'warning');
+      return;
+    }
+    try {
+      setTestEmailModal((prev) => ({ ...prev, isSending: true }));
+      const res = await api.post('/notifications/test-email', {
+        to_email: testEmailModal.toEmail,
+        notification_type: testEmailModal.notificationType,
+        scholarship_name: testEmailModal.scholarshipName,
+        deadline: testEmailModal.deadline,
+        student_name: testEmailModal.studentName
+      });
+      if (res.data?.success) {
+        showToast(`Test ${testEmailModal.notificationType} email sent to ${testEmailModal.toEmail}!`, 'success');
+        setTestEmailModal((prev) => ({ ...prev, isOpen: false, isSending: false }));
+      } else {
+        showToast(`Email notice: ${res.data?.error || res.data?.reason || 'Failed delivery'}`, 'warning');
+        setTestEmailModal((prev) => ({ ...prev, isSending: false }));
+      }
+    } catch (err) {
+      console.error('Test email failed:', err);
+      showToast('Could not dispatch test email. Ensure backend is running.', 'error');
+      setTestEmailModal((prev) => ({ ...prev, isSending: false }));
+    }
+  };
+
+
   return (
-    <div className="min-h-screen gradient-bg text-slate-900 dark:text-slate-100 transition-colors duration-300">
+    <div className="min-h-screen bg-slate-50/70 dark:bg-[#0B0F19] text-slate-900 dark:text-slate-100 relative overflow-hidden font-sans transition-colors duration-300">
+      {/* SaaS Decorative Ambient Gradient Mesh */}
+      <div className="absolute top-0 left-1/4 w-[500px] h-[500px] bg-gradient-to-br from-indigo-500/10 via-purple-500/5 to-transparent rounded-full blur-3xl pointer-events-none -z-10" />
+      <div className="absolute top-1/3 right-10 w-[450px] h-[450px] bg-gradient-to-br from-sky-500/10 via-blue-500/5 to-transparent rounded-full blur-3xl pointer-events-none -z-10" />
+      <div className="absolute bottom-20 left-10 w-[400px] h-[400px] bg-gradient-to-br from-violet-500/10 via-indigo-500/5 to-transparent rounded-full blur-3xl pointer-events-none -z-10" />
+
       {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/70 dark:bg-slate-900/70 backdrop-blur-xl">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-600 via-violet-600 to-sky-500 flex items-center justify-center text-white shadow-md shadow-indigo-500/20">
+      <header className="sticky top-0 z-40 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/80 dark:bg-[#0F172A]/80 backdrop-blur-2xl transition-all shadow-sm">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-18 flex items-center justify-between gap-4">
+          {/* Left: Brand & Portal Badge */}
+          <div className="flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-indigo-600 via-violet-600 to-sky-500 flex items-center justify-center text-white shadow-lg shadow-indigo-500/25 ring-2 ring-white/20 shrink-0">
               <ShieldCheck className="w-6 h-6" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-lg font-bold bg-clip-text text-transparent bg-gradient-to-r from-indigo-600 to-violet-600 dark:from-indigo-400 dark:to-violet-400">
-                  Admin Command Center
+              <div className="flex items-center gap-2.5">
+                <h1 className="text-lg font-black tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-slate-900 via-indigo-950 to-indigo-700 dark:from-white dark:via-slate-200 dark:to-indigo-300">
+                  ScholarAI Admin
                 </h1>
-                <span className="px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 rounded-md">
+                <span className="px-2 py-0.5 text-[10px] font-black uppercase tracking-wider bg-gradient-to-r from-indigo-500/15 to-purple-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 rounded-md flex items-center gap-1 shadow-xs">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                   Superadmin
                 </span>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Scholarship Verification & Decision Portal
+              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium flex items-center gap-1.5">
+                <span>Verification &amp; Decision Command Center</span>
+                <span className="text-slate-300 dark:text-slate-700">•</span>
+                <span className="text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1">
+                  <Activity className="w-3 h-3" /> Live Sync
+                </span>
               </p>
             </div>
           </div>
 
+          {/* Right: Controls & Admin Profile */}
           <div className="flex items-center gap-3">
+            {/* Feature 1: Blind-Review Mode Toggle Button (Prominent Security Toggle) */}
+            <button
+              onClick={handleToggleBlindReview}
+              className={`group relative flex items-center gap-2.5 px-3.5 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer shadow-sm ${
+                blindReviewMode
+                  ? 'bg-gradient-to-r from-purple-600 via-indigo-600 to-violet-600 text-white border-purple-400/50 shadow-purple-500/25 ring-2 ring-purple-500/30'
+                  : 'bg-white/80 dark:bg-slate-900/80 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200/90 dark:border-slate-800'
+              }`}
+              title="Toggle Blind-Review & Bias-Mitigation Mode: Redacts personal identity and demographic attributes at API-level for unbiased merit evaluation"
+            >
+              <span className="text-base group-hover:scale-110 transition-transform">🛡️</span>
+              <span className="hidden sm:inline font-bold">Blind-Review</span>
+              <span className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider ${
+                blindReviewMode
+                  ? 'bg-white/20 text-white border border-white/30'
+                  : 'bg-slate-200/70 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+              }`}>
+                {blindReviewMode ? 'ACTIVE' : 'OFF'}
+              </span>
+              <span className={`w-2 h-2 rounded-full ${blindReviewMode ? 'bg-emerald-300 animate-pulse' : 'bg-slate-400'}`} />
+            </button>
+
+            {/* Live Refresh Button */}
+            <button
+              onClick={() => fetchDashboardData(true)}
+              disabled={isRefreshing}
+              className="p-2.5 rounded-xl text-slate-600 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 bg-white/80 dark:bg-slate-900/80 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/90 dark:border-slate-800 transition-all cursor-pointer shadow-xs disabled:opacity-50"
+              title="Refresh live metrics & applications"
+            >
+              <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-indigo-600' : ''}`} />
+            </button>
+
+            <div className="h-6 w-px bg-slate-200 dark:bg-slate-800 hidden sm:block"></div>
+
             <LanguageSelector />
             <ThemeToggle />
 
             <div className="h-6 w-px bg-slate-200 dark:bg-slate-800"></div>
 
-            <div className="flex items-center gap-2">
-              <div className="text-right hidden md:block">
-                <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                  {user?.fullName || 'Administrator'}
+            {/* Professional Admin Profile Card */}
+            <div className="flex items-center gap-2.5 pl-1">
+              <div className="relative">
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 via-purple-600 to-sky-500 text-white font-black flex items-center justify-center text-sm shadow-md shadow-indigo-500/20 ring-2 ring-indigo-500/20">
+                  {user?.fullName?.charAt(0) || 'A'}
                 </div>
-                <div className="text-[11px] text-slate-400">
+                <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white dark:border-slate-900 shadow-xs" title="Online" />
+              </div>
+
+              <div className="text-left hidden md:block">
+                <div className="text-xs font-bold text-slate-900 dark:text-slate-100 line-clamp-1 leading-snug">
+                  {user?.fullName || 'Platform Administrator'}
+                </div>
+                <div className="text-[10px] text-slate-500 dark:text-slate-400 font-mono line-clamp-1">
                   {user?.email || 'admin@scholarship.com'}
                 </div>
               </div>
 
               <button
                 onClick={handleLogout}
-                className="p-2 rounded-xl text-rose-600 hover:bg-rose-500/10 dark:hover:bg-rose-500/20 transition-all cursor-pointer flex items-center gap-1.5 text-xs font-bold"
-                title="Log Out"
+                className="p-2 rounded-xl text-rose-600 hover:text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-all cursor-pointer flex items-center gap-1.5 text-xs font-bold"
+                title="Sign Out"
               >
                 <LogOut className="w-4 h-4" />
-                <span className="hidden sm:inline">{t('logout', 'Sign Out')}</span>
+                <span className="hidden lg:inline">{t('logout', 'Sign Out')}</span>
               </button>
             </div>
           </div>
@@ -416,126 +634,238 @@ export const AdminDashboard = () => {
         
         {/* KPI Metrics Cards */}
         <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-          <GlassCard className="p-4 border-l-4 border-l-sky-500">
-            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-1">
-              <span className="text-xs font-semibold">Total Applications</span>
-              <FileText className="w-4 h-4 text-sky-500" />
+          {/* Card 1: Total Applications */}
+          <div className="group relative p-4 rounded-2xl bg-white/70 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800/80 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 backdrop-blur-xl overflow-hidden">
+            <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-sky-500 to-blue-600" />
+            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Total Applications</span>
+              <div className="w-8 h-8 rounded-lg bg-sky-500/10 text-sky-600 dark:text-sky-400 flex items-center justify-center">
+                <FileText className="w-4 h-4" />
+              </div>
             </div>
-            <div className="text-2xl font-extrabold text-slate-900 dark:text-white">
+            <div className="text-3xl font-black text-slate-900 dark:text-white tracking-tight">
               {stats.total_applications}
             </div>
-            <div className="text-[11px] text-slate-400 mt-1">
-              All submissions
+            <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mt-2 pt-2 border-t border-slate-100 dark:border-slate-800/60 font-medium">
+              <span>Submissions</span>
+              <span className="text-sky-600 dark:text-sky-400 font-bold">100%</span>
             </div>
-          </GlassCard>
+          </div>
 
-          <GlassCard className="p-4 border-l-4 border-l-amber-500">
-            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-1">
-              <span className="text-xs font-semibold">Submitted / Pending</span>
-              <Clock className="w-4 h-4 text-amber-500" />
+          {/* Card 2: Submitted / Pending Action */}
+          <div className="group relative p-4 rounded-2xl bg-white/70 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800/80 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 backdrop-blur-xl overflow-hidden">
+            <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-amber-500 to-orange-500" />
+            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Needs Review</span>
+              <div className="w-8 h-8 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+                <Clock className="w-4 h-4 animate-pulse" />
+              </div>
             </div>
-            <div className="text-2xl font-extrabold text-amber-600 dark:text-amber-400">
+            <div className="text-3xl font-black text-amber-600 dark:text-amber-400 tracking-tight">
               {stats.submitted_applications}
             </div>
-            <div className="text-[11px] text-slate-400 mt-1">
-              Needs action
+            <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mt-2 pt-2 border-t border-slate-100 dark:border-slate-800/60 font-medium">
+              <span>Pending action</span>
+              <span className="px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 font-bold text-[10px]">Action</span>
             </div>
-          </GlassCard>
+          </div>
 
-          <GlassCard className="p-4 border-l-4 border-l-emerald-500">
-            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-1">
-              <span className="text-xs font-semibold">Approved</span>
-              <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+          {/* Card 3: Approved */}
+          <div className="group relative p-4 rounded-2xl bg-white/70 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800/80 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 backdrop-blur-xl overflow-hidden">
+            <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-emerald-500 to-teal-500" />
+            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Approved</span>
+              <div className="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+                <CheckCircle2 className="w-4 h-4" />
+              </div>
             </div>
-            <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">
+            <div className="text-3xl font-black text-emerald-600 dark:text-emerald-400 tracking-tight">
               {stats.approved_applications}
             </div>
-            <div className="text-[11px] text-slate-400 mt-1">
-              Granted grants
+            <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mt-2 pt-2 border-t border-slate-100 dark:border-slate-800/60 font-medium">
+              <span>Granted grants</span>
+              <span className="text-emerald-600 dark:text-emerald-400 font-bold">Verified</span>
             </div>
-          </GlassCard>
+          </div>
 
-          <GlassCard className="p-4 border-l-4 border-l-rose-500">
-            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-1">
-              <span className="text-xs font-semibold">Rejected</span>
-              <XCircle className="w-4 h-4 text-rose-500" />
+          {/* Card 4: Rejected */}
+          <div className="group relative p-4 rounded-2xl bg-white/70 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800/80 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 backdrop-blur-xl overflow-hidden">
+            <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-rose-500 to-pink-500" />
+            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Rejected</span>
+              <div className="w-8 h-8 rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center">
+                <XCircle className="w-4 h-4" />
+              </div>
             </div>
-            <div className="text-2xl font-extrabold text-rose-600 dark:text-rose-400">
+            <div className="text-3xl font-black text-rose-600 dark:text-rose-400 tracking-tight">
               {stats.rejected_applications}
             </div>
-            <div className="text-[11px] text-slate-400 mt-1">
-              Declined requests
+            <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mt-2 pt-2 border-t border-slate-100 dark:border-slate-800/60 font-medium">
+              <span>Declined</span>
+              <span className="text-rose-600 dark:text-rose-400 font-bold">Closed</span>
             </div>
-          </GlassCard>
+          </div>
 
-          <GlassCard className="p-4 border-l-4 border-l-indigo-500">
-            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-1">
-              <span className="text-xs font-semibold">Total Students</span>
-              <Users className="w-4 h-4 text-indigo-500" />
+          {/* Card 5: Registered Students */}
+          <div className="group relative p-4 rounded-2xl bg-white/70 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800/80 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 backdrop-blur-xl overflow-hidden">
+            <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-indigo-500 to-purple-500" />
+            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Students</span>
+              <div className="w-8 h-8 rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                <Users className="w-4 h-4" />
+              </div>
             </div>
-            <div className="text-2xl font-extrabold text-indigo-600 dark:text-indigo-400">
+            <div className="text-3xl font-black text-indigo-600 dark:text-indigo-400 tracking-tight">
               {stats.total_students}
             </div>
-            <div className="text-[11px] text-slate-400 mt-1">
-              Registered candidates
+            <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mt-2 pt-2 border-t border-slate-100 dark:border-slate-800/60 font-medium">
+              <span>Candidate roster</span>
+              <span className="text-indigo-600 dark:text-indigo-400 font-bold">Active</span>
             </div>
-          </GlassCard>
+          </div>
 
-          <GlassCard className="p-4 border-l-4 border-l-violet-500">
-            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-1">
-              <span className="text-xs font-semibold">Scholarships</span>
-              <Award className="w-4 h-4 text-violet-500" />
+          {/* Card 6: Live Scholarships */}
+          <div className="group relative p-4 rounded-2xl bg-white/70 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800/80 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 backdrop-blur-xl overflow-hidden">
+            <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-violet-500 to-fuchsia-500" />
+            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Programs</span>
+              <div className="w-8 h-8 rounded-lg bg-violet-500/10 text-violet-600 dark:text-violet-400 flex items-center justify-center">
+                <Award className="w-4 h-4" />
+              </div>
             </div>
-            <div className="text-2xl font-extrabold text-violet-600 dark:text-violet-400">
+            <div className="text-3xl font-black text-violet-600 dark:text-violet-400 tracking-tight">
               {stats.total_scholarships}
             </div>
-            <div className="text-[11px] text-slate-400 mt-1">
-              Live programs
+            <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mt-2 pt-2 border-t border-slate-100 dark:border-slate-800/60 font-medium">
+              <span>Live schemes</span>
+              <span className="text-violet-600 dark:text-violet-400 font-bold">Catalog</span>
             </div>
-          </GlassCard>
+          </div>
         </section>
 
         {/* Tab Selection & Search Navigation */}
-        <section className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
+        <section className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
           {/* Navigation Tabs */}
-          <div className="flex items-center p-1 rounded-xl bg-slate-200/60 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 backdrop-blur-sm self-start">
+          <div className="flex items-center p-1 rounded-2xl bg-slate-200/70 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 backdrop-blur-md self-start shadow-xs">
             <button
               onClick={() => setActiveTab('applications')}
-              className={`px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
                 activeTab === 'applications'
                   ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               <FileText className="w-3.5 h-3.5" />
-              Applications ({applications.length})
+              <span>Applications</span>
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-extrabold bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
+                {applications.length}
+              </span>
             </button>
 
             <button
               onClick={() => setActiveTab('students')}
-              className={`px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
                 activeTab === 'students'
                   ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               <Users className="w-3.5 h-3.5" />
-              Student Directory ({students.length})
+              <span>Student Directory</span>
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-extrabold bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
+                {students.length}
+              </span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('deadlines')}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+                activeTab === 'deadlines'
+                  ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Calendar className="w-3.5 h-3.5 text-amber-500" />
+              <span>Deadlines &amp; Alerts</span>
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-extrabold bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                {deadlines.length}
+              </span>
             </button>
           </div>
 
-          {/* Search & Filter Bar */}
-          {activeTab === 'applications' && (
+          {/* Search & Filter Bar (Deadlines) */}
+          {activeTab === 'deadlines' && (
             <div className="flex flex-wrap items-center gap-3">
-              {/* Search Bar */}
               <div className="relative flex-1 sm:w-80">
                 <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
-                  placeholder="Search ID (#27), student, email, scholarship..."
+                  placeholder="Search scholarship, provider, category..."
+                  value={deadlineSearch}
+                  onChange={(e) => setDeadlineSearch(e.target.value)}
+                  className="w-full pl-9.5 pr-4 py-2 rounded-xl text-xs bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-xs"
+                />
+                {deadlineSearch && (
+                  <button
+                    onClick={() => setDeadlineSearch('')}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs font-bold"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+                {['ALL', 'ACTIVE', 'EXPIRING_SOON', 'EXPIRED'].map((status) => (
+                  <button
+                    key={status}
+                    onClick={() => setDeadlineFilter(status)}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold uppercase tracking-wide border transition-all cursor-pointer ${
+                      deadlineFilter === status
+                        ? 'bg-amber-600 text-white border-amber-600 shadow-sm'
+                        : 'bg-white/70 dark:bg-slate-900/70 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {status.replace('_', ' ')}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleTriggerDeadlineAudit}
+                  disabled={isAuditingDeadlines}
+                  className="px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-amber-500 to-orange-600 hover:opacity-95 shadow-md shadow-amber-500/20 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  title="Run automatic deadline audit and email dispatch now"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isAuditingDeadlines ? 'animate-spin' : ''}`} />
+                  <span>{isAuditingDeadlines ? 'Auditing...' : 'Run Audit'}</span>
+                </button>
+
+                <button
+                  onClick={() => setTestEmailModal((prev) => ({ ...prev, isOpen: true }))}
+                  className="px-3.5 py-2 rounded-xl text-xs font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
+                  title="Send sample Brevo reminder email"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Test Email</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Search, Status Filters & View Toggle (Applications) */}
+          {activeTab === 'applications' && (
+            <div className="flex flex-wrap items-center gap-3">
+              {/* Search Bar */}
+              <div className="relative flex-1 sm:w-72">
+                <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  placeholder="Search student, scholarship, ID..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-9.5 pr-4 py-2 rounded-xl text-xs bg-white/70 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full pl-9.5 pr-4 py-2 rounded-xl text-xs bg-white/80 dark:bg-slate-900/80 border border-slate-200/90 dark:border-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-xs"
                 />
                 {searchQuery && (
                   <button
@@ -547,21 +877,60 @@ export const AdminDashboard = () => {
                 )}
               </div>
 
-              {/* Status Filter Pill Buttons */}
+              {/* Status Filter Pill Buttons with Live Counts */}
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
-                {['ALL', 'SUBMITTED', 'APPROVED', 'REJECTED', 'UNDER_REVIEW'].map((status) => (
+                {[
+                  { key: 'ALL', label: 'All', count: statusCounts.ALL },
+                  { key: 'SUBMITTED', label: 'Pending', count: statusCounts.SUBMITTED },
+                  { key: 'UNDER REVIEW', label: 'In Review', count: statusCounts['UNDER REVIEW'] },
+                  { key: 'APPROVED', label: 'Approved', count: statusCounts.APPROVED },
+                  { key: 'REJECTED', label: 'Rejected', count: statusCounts.REJECTED },
+                ].map((item) => (
                   <button
-                    key={status}
-                    onClick={() => setStatusFilter(status)}
-                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold uppercase tracking-wide border transition-all cursor-pointer ${
-                      statusFilter === status
+                    key={item.key}
+                    onClick={() => setStatusFilter(item.key)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
+                      statusFilter === item.key
                         ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                        : 'bg-white/50 dark:bg-slate-800/50 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        : 'bg-white/80 dark:bg-slate-900/80 text-slate-600 dark:text-slate-400 border-slate-200/80 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800'
                     }`}
                   >
-                    {status.replace('_', ' ')}
+                    <span>{item.label}</span>
+                    <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
+                      statusFilter === item.key
+                        ? 'bg-white/20 text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                    }`}>
+                      {item.count}
+                    </span>
                   </button>
                 ))}
+              </div>
+
+              {/* View Mode Toggle: Cards vs Table */}
+              <div className="flex items-center p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 shadow-xs">
+                <button
+                  onClick={() => setViewMode('cards')}
+                  className={`p-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    viewMode === 'cards'
+                      ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                      : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                  title="Card View (Spacious Grid)"
+                >
+                  <LayoutGrid className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => setViewMode('table')}
+                  className={`p-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    viewMode === 'table'
+                      ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                      : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                  title="Table View (Compact Data Roster)"
+                >
+                  <List className="w-4 h-4" />
+                </button>
               </div>
             </div>
           )}
@@ -569,29 +938,68 @@ export const AdminDashboard = () => {
 
         {/* Tab 1: Applications View */}
         {activeTab === 'applications' && (
-          <section className="space-y-4">
+          <section className="space-y-5">
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <span>Submitted Applications</span>
-                <span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
-                  Showing {filteredApplications.length} of {applications.length}
-                </span>
-              </h2>
+              <div>
+                <h2 className="text-base font-black text-slate-900 dark:text-white tracking-tight flex items-center gap-2.5">
+                  <span>Candidate Applications</span>
+                  <span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
+                    Showing {filteredApplications.length} of {applications.length}
+                  </span>
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Evaluate submitted student dossiers, OCR audited certificates, and award decisions.
+                </p>
+              </div>
+
+              {/* View indicator */}
+              <span className="text-[11px] font-semibold text-slate-400 hidden sm:inline">
+                Mode: {viewMode === 'cards' ? 'Spacious Grid' : 'Data Table'}
+              </span>
             </div>
 
+            {/* Feature 1: Blind Review Active Indicator Banner */}
+            {blindReviewMode && (
+              <div className="p-4 rounded-2xl bg-gradient-to-r from-purple-950/80 via-indigo-950/70 to-slate-900 border border-purple-500/40 text-purple-200 text-xs flex items-center justify-between gap-4 shadow-xl shadow-purple-950/20 animate-fade-in backdrop-blur-xl">
+                <div className="flex items-center gap-3.5">
+                  <div className="w-11 h-11 rounded-2xl bg-purple-500/20 border border-purple-400/40 flex items-center justify-center text-purple-300 font-bold shrink-0 text-xl shadow-inner">
+                    🛡️
+                  </div>
+                  <div>
+                    <span className="font-extrabold text-white text-sm block flex items-center gap-2">
+                      <span>Blind-Review Security Mode Active</span>
+                      <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 font-mono text-[10px] border border-emerald-400/30">
+                        API-LEVEL REDACTION ACTIVE
+                      </span>
+                    </span>
+                    <p className="text-[11px] text-purple-200/90 mt-0.5 leading-relaxed max-w-2xl">
+                      Candidate identities, profile photographs, contact information, gender, and religious attributes are cryptographically masked. Reviewers evaluate purely on merit, academic achievement, verified credentials, and quota eligibility.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={handleToggleBlindReview}
+                  className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs border border-white/20 transition-all shrink-0 cursor-pointer shadow-xs"
+                >
+                  Disable Blind Mode
+                </button>
+              </div>
+            )}
+
             {isLoading ? (
-              <GlassCard className="p-12 text-center">
-                <div className="w-8 h-8 border-3 border-indigo-500 border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
-                <p className="text-sm font-semibold text-slate-500">Loading submitted applications...</p>
-              </GlassCard>
+              <div className="p-16 rounded-3xl bg-white/70 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800/80 text-center shadow-sm">
+                <div className="w-9 h-9 border-3 border-indigo-600 border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
+                <p className="text-sm font-bold text-slate-700 dark:text-slate-300">Synchronizing Application Dossiers...</p>
+                <p className="text-xs text-slate-400 mt-1">Fetching student profiles and OCR verification results</p>
+              </div>
             ) : filteredApplications.length === 0 ? (
-              <GlassCard className="p-12 text-center border-dashed border-slate-300 dark:border-slate-800">
-                <AlertCircle className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+              <div className="p-16 rounded-3xl bg-white/70 dark:bg-slate-900/70 border border-dashed border-slate-300 dark:border-slate-800 text-center">
+                <AlertCircle className="w-12 h-12 text-slate-400 mx-auto mb-3 opacity-60" />
                 <h3 className="text-base font-bold text-slate-800 dark:text-slate-200">
-                  {searchQuery ? 'No matching applications found' : 'No applications found'}
+                  {searchQuery ? 'No matching applications found' : 'No applications in this category'}
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto">
-                  {searchQuery ? `No records matched "${searchQuery}".` : 'No applications in this category.'}
+                  {searchQuery ? `No applications matched "${searchQuery}".` : 'No submitted applications found for the selected filter.'}
                 </p>
                 {(searchQuery || statusFilter !== 'ALL') && (
                   <button
@@ -599,52 +1007,217 @@ export const AdminDashboard = () => {
                       setSearchQuery('');
                       setStatusFilter('ALL');
                     }}
-                    className="mt-4 px-4 py-2 rounded-xl text-xs font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 transition-colors cursor-pointer"
+                    className="mt-4 px-4 py-2 rounded-xl text-xs font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 transition-colors cursor-pointer shadow-xs"
                   >
                     Reset All Filters
                   </button>
                 )}
-              </GlassCard>
+              </div>
+            ) : viewMode === 'cards' ? (
+              /* --- SPACIOUS MODERN APPLICATION CARDS GRID --- */
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                {filteredApplications.map((app) => (
+                  <div
+                    key={app.id}
+                    className="group relative p-5 rounded-3xl bg-white/80 dark:bg-slate-900/80 border border-slate-200/90 dark:border-slate-800/90 shadow-sm hover:shadow-xl hover:border-indigo-500/40 dark:hover:border-indigo-500/40 hover:-translate-y-1 transition-all duration-200 backdrop-blur-xl flex flex-col justify-between"
+                  >
+                    <div className="space-y-4">
+                      {/* Card Header: Avatar / Token, Name, ID, Status Badge */}
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          <div className={`w-11 h-11 rounded-2xl flex items-center justify-center text-sm font-black shadow-md shrink-0 text-white ${
+                            blindReviewMode || app.is_blind_review
+                              ? 'bg-gradient-to-tr from-purple-600 via-indigo-600 to-violet-600 ring-2 ring-purple-500/30'
+                              : 'bg-gradient-to-tr from-indigo-500 via-violet-500 to-sky-400 ring-2 ring-indigo-500/20'
+                          }`}>
+                            {blindReviewMode || app.is_blind_review ? '🛡️' : (app.student?.fullName?.charAt(0) || 'S')}
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold border border-slate-200/80 dark:border-slate-700/80">
+                                #{app.id}
+                              </span>
+                              <h3 className="font-bold text-slate-900 dark:text-white text-sm line-clamp-1 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+                                {blindReviewMode || app.is_blind_review
+                                  ? (app.anonymous_candidate_id || `Candidate #APP-${app.id}`)
+                                  : (app.student?.fullName || 'Student')}
+                              </h3>
+                            </div>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1">
+                              {blindReviewMode || app.is_blind_review ? (
+                                <span className="text-[10px] font-semibold text-purple-600 dark:text-purple-400 flex items-center gap-1">
+                                  <ShieldCheck className="w-3 h-3" /> Identity Protected (Merit Mode)
+                                </span>
+                              ) : (
+                                app.student?.email || 'Registered Candidate'
+                              )}
+                            </p>
+                          </div>
+                        </div>
+                        <div>
+                          {getStatusBadge(app.status)}
+                        </div>
+                      </div>
+
+                      {/* Target Scholarship Box */}
+                      <div className="p-3.5 rounded-2xl bg-slate-50/80 dark:bg-slate-950/60 border border-slate-200/70 dark:border-slate-800/70 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider block">
+                              {app.scholarship?.provider || 'Scholarship Authority'}
+                            </span>
+                            <h4 className="font-bold text-xs text-slate-900 dark:text-slate-100 line-clamp-1" title={app.scholarship?.scholarship_name}>
+                              {app.scholarship?.scholarship_name || 'Standard Scholarship Program'}
+                            </h4>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 shrink-0">
+                            {cleanCurrency(app.scholarship?.amount)}
+                          </span>
+                        </div>
+
+                        {/* Quick Academic / College Snapshot */}
+                        <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 pt-1.5 border-t border-slate-200/50 dark:border-slate-800/50">
+                          <GraduationCap className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <span className="truncate">
+                            {app.student?.degree || 'Degree Program'} {app.student?.department ? `• ${app.student.department}` : ''}
+                          </span>
+                          {app.student?.cgpa && (
+                            <span className="ml-auto font-bold text-indigo-600 dark:text-indigo-400 shrink-0">
+                              CGPA {app.student.cgpa}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Documents Readiness Progress Meter */}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-slate-500 dark:text-slate-400 font-medium flex items-center gap-1">
+                            <FileCheck2 className="w-3.5 h-3.5 text-indigo-500" />
+                            Verified Documents
+                          </span>
+                          <span className="font-bold text-slate-700 dark:text-slate-300">
+                            {app.verified_documents_count} / {app.total_documents || 1}
+                          </span>
+                        </div>
+                        <div className="w-full h-1.5 rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-300 ${
+                              app.verified_documents_count >= (app.total_documents || 1)
+                                ? 'bg-emerald-500'
+                                : app.verified_documents_count > 0
+                                ? 'bg-indigo-500'
+                                : 'bg-amber-500'
+                            }`}
+                            style={{
+                              width: `${Math.min(100, Math.round((app.verified_documents_count / (app.total_documents || 1)) * 100))}%`
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Submitted Timestamp */}
+                      <div className="text-[11px] text-slate-400 flex items-center justify-between">
+                        <span className="flex items-center gap-1">
+                          <Calendar className="w-3 h-3 text-slate-400" />
+                          Submitted: {formatDate(app.submitted_at || app.created_at)}
+                        </span>
+                        {app.student?.firstGraduate && (
+                          <span className="px-1.5 py-0.2 rounded bg-purple-500/10 text-purple-600 dark:text-purple-400 text-[10px] font-bold">
+                            1st Grad
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Card Action Buttons */}
+                    <div className="pt-4 mt-4 border-t border-slate-100 dark:border-slate-800/80 flex items-center gap-2">
+                      <button
+                        onClick={() => handleOpenDetail(app.id)}
+                        className="flex-1 py-2 px-3 rounded-xl text-xs font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50/80 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 border border-indigo-200/80 dark:border-indigo-800/80 transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Review Application</span>
+                      </button>
+
+                      {app.status !== 'Approved' && (
+                        <button
+                          onClick={() => promptApprove(app)}
+                          className="p-2 rounded-xl text-emerald-600 hover:text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 border border-emerald-200 dark:border-emerald-800 transition-all cursor-pointer shadow-xs"
+                          title="Approve Application"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                        </button>
+                      )}
+
+                      {app.status !== 'Rejected' && (
+                        <button
+                          onClick={() => promptReject(app)}
+                          className="p-2 rounded-xl text-rose-600 hover:text-rose-700 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-800 transition-all cursor-pointer shadow-xs"
+                          title="Reject Application"
+                        >
+                          <XCircle className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
             ) : (
-              <div className="overflow-x-auto rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-xl shadow-slate-900/5">
-                <table className="w-full text-left text-xs border-collapse bg-white/60 dark:bg-slate-900/60 backdrop-blur-md">
+              /* --- REFINED REFINED SAAS DATA TABLE VIEW --- */
+              <div className="overflow-x-auto rounded-3xl border border-slate-200/90 dark:border-slate-800/90 shadow-xl shadow-slate-900/5 bg-white/70 dark:bg-slate-900/70 backdrop-blur-xl">
+                <table className="w-full text-left text-xs border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 uppercase font-bold text-[11px] tracking-wider">
-                      <th className="py-3.5 px-4">ID & Student</th>
-                      <th className="py-3.5 px-4">Scholarship Target</th>
-                      <th className="py-3.5 px-4">Grant Amount</th>
-                      <th className="py-3.5 px-4">Documents</th>
-                      <th className="py-3.5 px-4">Submitted Date</th>
-                      <th className="py-3.5 px-4">Status</th>
-                      <th className="py-3.5 px-4 text-right">Actions</th>
+                    <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/90 text-slate-500 dark:text-slate-400 uppercase font-black text-[11px] tracking-wider">
+                      <th className="py-4 px-5">Candidate</th>
+                      <th className="py-4 px-5">Scholarship Target</th>
+                      <th className="py-4 px-5">Grant Amount</th>
+                      <th className="py-4 px-5">Documents</th>
+                      <th className="py-4 px-5">Submitted Date</th>
+                      <th className="py-4 px-5">Status</th>
+                      <th className="py-4 px-5 text-right">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800/70">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
                     {filteredApplications.map((app) => (
                       <tr
                         key={app.id}
                         className="hover:bg-indigo-50/40 dark:hover:bg-slate-800/40 transition-colors group"
                       >
                         {/* Student ID, Name and Email */}
-                        <td className="py-4 px-4">
+                        <td className="py-4.5 px-5">
                           <div className="flex items-center gap-3">
-                            <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-indigo-500 to-sky-400 text-white font-bold flex items-center justify-center text-xs shadow-sm">
-                              {app.student?.fullName?.charAt(0) || 'S'}
+                            <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-xs shadow-sm font-bold text-white shrink-0 ${
+                              blindReviewMode || app.is_blind_review
+                                ? 'bg-gradient-to-tr from-purple-600 via-indigo-600 to-violet-600 ring-2 ring-purple-500/20'
+                                : 'bg-gradient-to-tr from-indigo-500 to-sky-400 ring-2 ring-indigo-500/20'
+                            }`}>
+                              {blindReviewMode || app.is_blind_review ? '🛡️' : (app.student?.fullName?.charAt(0) || 'S')}
                             </div>
                             <div>
                               <div className="flex items-center gap-1.5">
-                                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold">
+                                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold border border-slate-200/80 dark:border-slate-700/80">
                                   #{app.id}
                                 </span>
-                                <span className="font-bold text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
-                                  {app.student?.fullName || 'Student'}
+                                <span className="font-bold text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors text-xs">
+                                  {blindReviewMode || app.is_blind_review
+                                    ? (app.anonymous_candidate_id || `Candidate #APP-${app.id}`)
+                                    : (app.student?.fullName || 'Student')}
                                 </span>
                               </div>
                               <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1 mt-0.5">
-                                <Mail className="w-3 h-3 text-slate-400" />
-                                {app.student?.email}
+                                {blindReviewMode || app.is_blind_review ? (
+                                  <span className="text-[10px] font-semibold text-purple-600 dark:text-purple-400 flex items-center gap-1">
+                                    <ShieldCheck className="w-3 h-3" /> Identity Protected
+                                  </span>
+                                ) : (
+                                  <>
+                                    <Mail className="w-3 h-3 text-slate-400" />
+                                    {app.student?.email}
+                                  </>
+                                )}
                               </div>
-                              {app.student?.college && (
+                              {app.student?.college && !blindReviewMode && (
                                 <div className="text-[10px] text-slate-400 flex items-center gap-1 mt-0.5 line-clamp-1 max-w-[200px]" title={app.student.college}>
                                   <Building2 className="w-2.5 h-2.5" /> {app.student.college}
                                 </div>
@@ -654,20 +1227,17 @@ export const AdminDashboard = () => {
                         </td>
 
                         {/* Scholarship Title & Provider */}
-                        <td className="py-4 px-4">
-                          <div className="font-semibold text-slate-800 dark:text-slate-200 line-clamp-1 max-w-[240px]" title={app.scholarship?.scholarship_name}>
-                            {app.scholarship?.scholarship_name || 'Scholarship'}
+                        <td className="py-4.5 px-5">
+                          <div className="font-bold text-slate-800 dark:text-slate-200 text-xs line-clamp-1 max-w-xs" title={app.scholarship?.scholarship_name}>
+                            {app.scholarship?.scholarship_name || 'Standard Scholarship'}
                           </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                            {app.scholarship?.provider || 'Government Agency'}
+                          <div className="text-[11px] text-slate-400 mt-0.5">
+                            {app.scholarship?.provider || 'Educational Authority'}
                           </div>
-                          <span className="inline-block mt-1 text-[10px] font-medium px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                            {app.scholarship?.category || 'General'}
-                          </span>
                         </td>
 
-                        {/* Amount */}
-                        <td className="py-4 px-4">
+                        {/* Grant Amount */}
+                        <td className="py-4.5 px-5">
                           <div className="font-bold text-emerald-600 dark:text-emerald-400 text-xs">
                             {cleanCurrency(app.scholarship?.amount)}
                           </div>
@@ -677,7 +1247,7 @@ export const AdminDashboard = () => {
                         </td>
 
                         {/* Documents Count */}
-                        <td className="py-4 px-4">
+                        <td className="py-4.5 px-5">
                           <div className="flex items-center gap-1.5">
                             <FileCheck2 className="w-4 h-4 text-indigo-500" />
                             <span className="font-semibold text-slate-700 dark:text-slate-300">
@@ -690,23 +1260,23 @@ export const AdminDashboard = () => {
                         </td>
 
                         {/* Submitted Date */}
-                        <td className="py-4 px-4 text-slate-600 dark:text-slate-400">
+                        <td className="py-4.5 px-5 text-slate-600 dark:text-slate-400">
                           <div className="font-medium text-slate-700 dark:text-slate-300">
                             {formatDate(app.submitted_at || app.created_at)}
                           </div>
                         </td>
 
                         {/* Status */}
-                        <td className="py-4 px-4">
+                        <td className="py-4.5 px-5">
                           {getStatusBadge(app.status)}
                         </td>
 
                         {/* Actions */}
-                        <td className="py-4 px-4 text-right">
+                        <td className="py-4.5 px-5 text-right">
                           <div className="flex items-center justify-end gap-1.5">
                             <button
                               onClick={() => handleOpenDetail(app.id)}
-                              className="px-3 py-1.5 rounded-lg text-xs font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-all flex items-center gap-1 cursor-pointer"
+                              className="px-3 py-1.5 rounded-xl text-xs font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-all flex items-center gap-1 cursor-pointer shadow-xs"
                               title="View Full Application Details"
                             >
                               <Eye className="w-3.5 h-3.5" />
@@ -716,7 +1286,7 @@ export const AdminDashboard = () => {
                             {app.status !== 'Approved' && (
                               <button
                                 onClick={() => promptApprove(app)}
-                                className="p-1.5 rounded-lg text-emerald-600 hover:bg-emerald-500/10 dark:hover:bg-emerald-500/20 border border-emerald-500/20 transition-all cursor-pointer"
+                                className="p-1.5 rounded-xl text-emerald-600 hover:bg-emerald-500/10 dark:hover:bg-emerald-500/20 border border-emerald-500/20 transition-all cursor-pointer shadow-xs"
                                 title="Approve Application"
                               >
                                 <CheckCircle2 className="w-4 h-4" />
@@ -726,7 +1296,7 @@ export const AdminDashboard = () => {
                             {app.status !== 'Rejected' && (
                               <button
                                 onClick={() => promptReject(app)}
-                                className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-500/10 dark:hover:bg-rose-500/20 border border-rose-500/20 transition-all cursor-pointer"
+                                className="p-1.5 rounded-xl text-rose-600 hover:bg-rose-500/10 dark:hover:bg-rose-500/20 border border-rose-500/20 transition-all cursor-pointer shadow-xs"
                                 title="Reject Application"
                               >
                                 <XCircle className="w-4 h-4" />
@@ -742,7 +1312,6 @@ export const AdminDashboard = () => {
             )}
           </section>
         )}
-
         {/* Tab 2: Students Directory View */}
         {activeTab === 'students' && (
           <section className="space-y-4">
@@ -838,6 +1407,186 @@ export const AdminDashboard = () => {
             )}
           </section>
         )}
+
+        {/* Tab 3: Scholarship Deadlines & Notifications View */}
+        {activeTab === 'deadlines' && (
+          <section className="space-y-4">
+            {/* Header info */}
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Calendar className="w-5 h-5 text-amber-500" />
+                  Scholarship Deadline Monitoring &amp; Automated Email Notifications
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Automatic daily evaluation at 09:00 AM IST (Asia/Kolkata). Reminders sent at 7 days, 3 days, 1 day, and on expiration.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleTriggerDeadlineAudit}
+                  disabled={isAuditingDeadlines}
+                  className="px-3 py-1.5 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-amber-500 to-orange-600 hover:opacity-95 shadow-md shadow-amber-500/20 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isAuditingDeadlines ? 'animate-spin' : ''}`} />
+                  <span>{isAuditingDeadlines ? 'Auditing...' : 'Check Deadlines Now'}</span>
+                </button>
+
+                <button
+                  onClick={() => setTestEmailModal((prev) => ({ ...prev, isOpen: true }))}
+                  className="px-3 py-1.5 rounded-xl text-xs font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Send Test Email</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Quick KPI stats */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="p-3.5 rounded-2xl bg-white/70 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-800">
+                <span className="text-[10px] uppercase font-bold text-slate-400">Monitored Schemes</span>
+                <div className="text-xl font-extrabold text-slate-900 dark:text-white mt-0.5">{deadlines.length}</div>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-white/70 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-800">
+                <span className="text-[10px] uppercase font-bold text-emerald-500">Active Schemes</span>
+                <div className="text-xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                  {deadlines.filter((d) => d.status === 'ACTIVE').length}
+                </div>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-white/70 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-800">
+                <span className="text-[10px] uppercase font-bold text-amber-500">Expiring Soon (≤ 7d)</span>
+                <div className="text-xl font-extrabold text-amber-600 dark:text-amber-400 mt-0.5">
+                  {deadlines.filter((d) => d.status === 'EXPIRING_SOON').length}
+                </div>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-white/70 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-800">
+                <span className="text-[10px] uppercase font-bold text-rose-500">Expired Schemes</span>
+                <div className="text-xl font-extrabold text-rose-600 dark:text-rose-400 mt-0.5">
+                  {deadlines.filter((d) => d.status === 'EXPIRED').length}
+                </div>
+              </div>
+            </div>
+
+            {/* Deadlines Table */}
+            {filteredDeadlines.length === 0 ? (
+              <GlassCard className="p-12 text-center text-slate-400">
+                <Clock className="w-12 h-12 mx-auto text-slate-300 dark:text-slate-600 mb-3 opacity-60" />
+                <h3 className="text-sm font-bold text-slate-700 dark:text-slate-300">No scholarships found</h3>
+                <p className="text-xs text-slate-400 mt-1">Try changing your search term or status filter.</p>
+              </GlassCard>
+            ) : (
+              <div className="overflow-x-auto rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white/70 dark:bg-slate-900/70 backdrop-blur-md shadow-sm">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/70 text-[11px] font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                      <th className="py-3 px-4">Scholarship Name</th>
+                      <th className="py-3 px-4">Deadline</th>
+                      <th className="py-3 px-4">Days Remaining</th>
+                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4">Notified / Applied</th>
+                      <th className="py-3 px-4">Last Sent</th>
+                      <th className="py-3 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800/70">
+                    {filteredDeadlines.map((item) => (
+                      <tr key={item.scholarship_id} className="hover:bg-amber-50/30 dark:hover:bg-slate-800/40 transition-colors">
+                        {/* Name & Provider */}
+                        <td className="py-3.5 px-4">
+                          <div className="font-bold text-slate-900 dark:text-white line-clamp-1 max-w-[280px]" title={item.scholarship_name}>
+                            {item.scholarship_name}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {item.provider} • <span className="text-indigo-500">{item.category}</span>
+                          </div>
+                        </td>
+
+                        {/* Deadline */}
+                        <td className="py-3.5 px-4 text-slate-700 dark:text-slate-300 font-medium">
+                          <div>{item.parsed_deadline || item.deadline}</div>
+                          <div className="text-[10px] text-slate-400">Raw: {item.deadline}</div>
+                        </td>
+
+                        {/* Days Remaining */}
+                        <td className="py-3.5 px-4">
+                          {item.days_remaining !== null && item.days_remaining !== undefined ? (
+                            item.days_remaining < 0 ? (
+                              <span className="font-bold text-rose-500">Expired ({Math.abs(item.days_remaining)}d ago)</span>
+                            ) : item.days_remaining === 0 ? (
+                              <span className="font-bold text-rose-600 animate-pulse">Ends Today!</span>
+                            ) : item.days_remaining === 1 ? (
+                              <span className="font-bold text-rose-600 animate-pulse">Tomorrow (1 day)</span>
+                            ) : item.days_remaining <= 3 ? (
+                              <span className="font-bold text-amber-600">{item.days_remaining} days left</span>
+                            ) : item.days_remaining <= 7 ? (
+                              <span className="font-bold text-amber-500">{item.days_remaining} days left</span>
+                            ) : (
+                              <span className="font-semibold text-slate-600 dark:text-slate-400">{item.days_remaining} days left</span>
+                            )
+                          ) : (
+                            <span className="text-slate-400 italic">Rolling / Open</span>
+                          )}
+                        </td>
+
+                        {/* Status */}
+                        <td className="py-3.5 px-4">
+                          {getDeadlineStatusBadge(item.status, item.days_remaining)}
+                        </td>
+
+                        {/* Notified / Applied Count */}
+                        <td className="py-3.5 px-4 text-slate-700 dark:text-slate-300">
+                          <div className="flex items-center gap-1.5 font-bold">
+                            <Bell className="w-3.5 h-3.5 text-indigo-500" />
+                            <span>{item.students_notified_count} sent</span>
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            {item.applied_count} applicant{item.applied_count !== 1 ? 's' : ''}
+                          </div>
+                        </td>
+
+                        {/* Last Sent */}
+                        <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400">
+                          {item.last_notification_sent ? formatDate(item.last_notification_sent) : <span className="text-slate-400 italic">None yet</span>}
+                        </td>
+
+                        {/* Actions */}
+                        <td className="py-3.5 px-4 text-right">
+                          <button
+                            onClick={() =>
+                              setTestEmailModal({
+                                isOpen: true,
+                                toEmail: 'srinagapriya5@gmail.com',
+                                notificationType:
+                                  item.days_remaining !== null && item.days_remaining < 0
+                                    ? 'EXPIRED'
+                                    : item.days_remaining === 1
+                                    ? 'DEADLINE_1_DAY'
+                                    : item.days_remaining <= 3
+                                    ? 'DEADLINE_3_DAYS'
+                                    : 'DEADLINE_7_DAYS',
+                                scholarshipName: item.scholarship_name,
+                                deadline: item.parsed_deadline || item.deadline,
+                                studentName: 'Applicant Candidate',
+                                isSending: false
+                              })
+                            }
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 transition-colors inline-flex items-center gap-1 cursor-pointer"
+                            title="Test email template for this scholarship"
+                          >
+                            <Send className="w-3 h-3" />
+                            <span>Test Email</span>
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
       </main>
 
       {/* FULL APPLICATION REVIEW MODAL */}
@@ -908,21 +1657,39 @@ export const AdminDashboard = () => {
               </div>
 
               {/* Section 2: COMPACT ELIGIBILITY & VERIFICATION SUMMARY */}
-              <div className="p-4 rounded-2xl bg-slate-50/80 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80">
-                <div className="flex items-center justify-between mb-3">
+              <div className="p-4 rounded-2xl bg-slate-50/80 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 space-y-3">
+                
+                {/* Feature 1: Blind Review Active Notice in Modal */}
+                {(blindReviewMode || selectedApp.is_blind_review) && (
+                  <div className="p-3 rounded-xl bg-indigo-950/50 border border-indigo-500/40 text-indigo-200 text-xs flex items-center gap-3">
+                    <span className="text-lg">🛡️</span>
+                    <div>
+                      <strong className="text-white block text-xs">Blind Review Active – Identity Protected</strong>
+                      <span className="text-[11px] text-indigo-300/90">
+                        Candidate name, email, phone, and demographic attributes are redacted at the API level.
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between">
                   <h5 className="text-xs uppercase font-extrabold text-slate-600 dark:text-slate-300 tracking-wider flex items-center gap-1.5">
                     <Sparkles className="w-4 h-4 text-indigo-500" />
-                    Eligibility & Verification Summary
+                    Eligibility &amp; Verification Summary
                   </h5>
                   <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
                     {selectedApp.documents?.filter(d => ['VERIFIED', 'Verified'].includes(d.status)).length || 0} / {selectedApp.documents?.length || 1} Documents Verified
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs mb-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
                   <div className="p-2.5 rounded-xl bg-white/70 dark:bg-slate-900/70 border border-slate-200/60 dark:border-slate-800">
                     <span className="text-[10px] text-slate-400 block font-semibold uppercase">Candidate</span>
-                    <strong className="text-slate-800 dark:text-slate-200 block truncate">{selectedApp.student?.fullName}</strong>
+                    <strong className="text-slate-800 dark:text-slate-200 block truncate">
+                      {blindReviewMode || selectedApp.is_blind_review
+                        ? (selectedApp.anonymous_candidate_id || `Candidate #APP-${selectedApp.id}`)
+                        : selectedApp.student?.fullName}
+                    </strong>
                   </div>
                   <div className="p-2.5 rounded-xl bg-white/70 dark:bg-slate-900/70 border border-slate-200/60 dark:border-slate-800">
                     <span className="text-[10px] text-slate-400 block font-semibold uppercase">Academic CGPA</span>
@@ -967,28 +1734,34 @@ export const AdminDashboard = () => {
               <div>
                 <h5 className="text-xs uppercase font-bold text-slate-400 tracking-wider mb-3 flex items-center gap-1.5">
                   <GraduationCap className="w-4 h-4 text-indigo-500" />
-                  Candidate Full Profile & Qualifications
+                  Candidate Full Profile &amp; Qualifications
                 </h5>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 text-xs">
                   <div>
                     <span className="text-[10px] text-slate-400 uppercase font-semibold">Full Name</span>
                     <span className="font-bold text-slate-900 dark:text-white block mt-0.5">
-                      {selectedApp.student?.fullName}
+                      {blindReviewMode || selectedApp.is_blind_review
+                        ? (selectedApp.anonymous_candidate_id || `Candidate #APP-${selectedApp.id}`)
+                        : selectedApp.student?.fullName}
                     </span>
                   </div>
 
                   <div>
                     <span className="text-[10px] text-slate-400 uppercase font-semibold">Email</span>
                     <span className="font-medium text-slate-700 dark:text-slate-300 block mt-0.5">
-                      {selectedApp.student?.email}
+                      {blindReviewMode || selectedApp.is_blind_review
+                        ? 'identity-protected@scholarai.internal'
+                        : selectedApp.student?.email}
                     </span>
                   </div>
 
                   <div>
                     <span className="text-[10px] text-slate-400 uppercase font-semibold">Mobile</span>
                     <span className="font-medium text-slate-700 dark:text-slate-300 block mt-0.5">
-                      {selectedApp.student?.mobileNumber || 'N/A'}
+                      {blindReviewMode || selectedApp.is_blind_review
+                        ? 'Protected Attribute'
+                        : (selectedApp.student?.mobileNumber || 'N/A')}
                     </span>
                   </div>
 
@@ -1065,8 +1838,8 @@ export const AdminDashboard = () => {
                               <span className="font-bold text-slate-800 dark:text-slate-200 capitalize">
                                 {doc.document_type} Certificate
                               </span>
-                              <span className="text-[11px] text-slate-400 block truncate max-w-xs">
-                                {doc.filename}
+                              <span className="text-[11px] text-slate-400 block truncate max-w-xs font-mono">
+                                {blindReviewMode || selectedApp.is_blind_review ? 'identity_protected_document.pdf' : doc.filename}
                               </span>
                             </div>
                           </div>
@@ -1075,7 +1848,15 @@ export const AdminDashboard = () => {
                             <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${isVerified ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20' : 'bg-amber-500/10 text-amber-600 border-amber-500/20'}`}>
                               {doc.status || 'Verified'}
                             </span>
-                            {doc.file_path && (
+                            {blindReviewMode || selectedApp.is_blind_review ? (
+                              <span
+                                className="px-2.5 py-1 rounded-lg text-slate-400 dark:text-slate-500 bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 flex items-center gap-1 font-semibold text-[11px] select-none"
+                                title="Certificate view is hidden in Blind-Review mode to prevent identity exposure"
+                              >
+                                <EyeOff className="w-3.5 h-3.5 text-slate-400" />
+                                <span>Hidden (Blind Mode)</span>
+                              </span>
+                            ) : doc.file_path ? (
                               <button
                                 type="button"
                                 onClick={() => setPreviewDoc({
@@ -1091,7 +1872,7 @@ export const AdminDashboard = () => {
                                 <Eye className="w-3.5 h-3.5" />
                                 <span>Preview</span>
                               </button>
-                            )}
+                            ) : null}
                           </div>
                         </div>
                       );
@@ -1270,7 +2051,7 @@ export const AdminDashboard = () => {
       )}
 
       {/* DOCUMENT PREVIEW MODAL */}
-      {previewDoc && (
+      {previewDoc && !blindReviewMode && !selectedApp?.is_blind_review && (
         <div className="fixed inset-0 z-70 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
           <div className="w-full max-w-3xl max-h-[85vh] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-2xl flex flex-col space-y-4 animate-in fade-in zoom-in-95">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
@@ -1325,6 +2106,117 @@ export const AdminDashboard = () => {
                 />
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* TEST EMAIL MODAL */}
+      {testEmailModal.isOpen && (
+        <div className="fixed inset-0 z-70 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
+          <div className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <div className="flex items-center gap-2">
+                <Send className="w-5 h-5 text-indigo-500" />
+                <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Send Test Scholarship Deadline Email
+                </h4>
+              </div>
+              <button
+                onClick={() => setTestEmailModal((prev) => ({ ...prev, isOpen: false }))}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSendTestEmail} className="space-y-3.5 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Recipient Student Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={testEmailModal.toEmail}
+                  onChange={(e) => setTestEmailModal((prev) => ({ ...prev, toEmail: e.target.value }))}
+                  placeholder="student-recipient@example.com"
+                  className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Notification Type
+                </label>
+                <select
+                  value={testEmailModal.notificationType}
+                  onChange={(e) => setTestEmailModal((prev) => ({ ...prev, notificationType: e.target.value }))}
+                  className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  <option value="DEADLINE_7_DAYS">DEADLINE_7_DAYS (7-Day Application Reminder)</option>
+                  <option value="DEADLINE_3_DAYS">DEADLINE_3_DAYS (3-Day Approaching Reminder)</option>
+                  <option value="DEADLINE_1_DAY">DEADLINE_1_DAY (URGENT Deadline Tomorrow)</option>
+                  <option value="EXPIRED">EXPIRED (Scholarship Application Deadline Passed)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Scholarship Scheme Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={testEmailModal.scholarshipName}
+                  onChange={(e) => setTestEmailModal((prev) => ({ ...prev, scholarshipName: e.target.value }))}
+                  className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Student Name
+                  </label>
+                  <input
+                    type="text"
+                    value={testEmailModal.studentName}
+                    onChange={(e) => setTestEmailModal((prev) => ({ ...prev, studentName: e.target.value }))}
+                    className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Deadline Date
+                  </label>
+                  <input
+                    type="text"
+                    value={testEmailModal.deadline}
+                    onChange={(e) => setTestEmailModal((prev) => ({ ...prev, deadline: e.target.value }))}
+                    className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTestEmailModal((prev) => ({ ...prev, isOpen: false }))}
+                  className="px-4 py-2 rounded-xl text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 text-xs font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={testEmailModal.isSending}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 transition-all flex items-center gap-1.5 cursor-pointer shadow-md shadow-indigo-500/20"
+                >
+                  {testEmailModal.isSending ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                  <span>{testEmailModal.isSending ? 'Sending Test...' : 'Send Email Now'}</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

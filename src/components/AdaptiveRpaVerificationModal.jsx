@@ -74,24 +74,109 @@ export default function AdaptiveRpaVerificationModal({ scholarship, studentProfi
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [liveStatus, setLiveStatus] = useState('');
+  const [liveQuery, setLiveQuery] = useState('');
+  const [liveRounds, setLiveRounds] = useState([]);
   const [verificationData, setVerificationData] = useState(null);
   const verificationStarted = useRef(false);
 
   const schId = scholarship?.id || scholarship?.s_no || 1;
   const schName = scholarship?.scholarship_name || 'Scholarship Program';
 
-  const runVerification = () => {
+  const runVerification = async () => {
     setLoading(true);
     setFailed(false);
     setErrorMessage('');
     setStepIndex(0);
+    setLiveStatus('Launching Chrome & Opening Google...');
+    setLiveQuery('');
+    setLiveRounds([]);
 
-    const stepInterval = setInterval(() => {
-      setStepIndex((prev) => (prev < 3 ? prev + 1 : prev));
-    }, 1200);
+    const token = localStorage.getItem('token') || sessionStorage.getItem('token');
+    let streamSucceeded = false;
 
-    // Send full scholarship object so backend builds the SAME dynamic queries
-    // as what was opened in the user's Google tab
+    // 1. Real-time Server-Sent Events (SSE) streaming
+    try {
+      const queryParams = new URLSearchParams({
+        scholarship_id: String(schId),
+        scholarship_name: schName,
+        token: token || ''
+      });
+      const response = await fetch(
+        `http://localhost:8000/api/v1/agent/verify-scholarship-stream?${queryParams.toString()}`,
+        {
+          headers: token ? { Authorization: `Bearer ${token}` } : {}
+        }
+      );
+
+      if (response.ok && response.body) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split('\n\n');
+          buffer = parts.pop() || '';
+
+          for (const part of parts) {
+            const trimmed = part.trim();
+            if (trimmed.startsWith('data:')) {
+              try {
+                const payload = JSON.parse(trimmed.slice(5).trim());
+                if (typeof payload.step === 'number') {
+                  setStepIndex(payload.step);
+                }
+                if (payload.status) setLiveStatus(payload.status);
+                if (payload.query) setLiveQuery(payload.query);
+
+                if (payload.round) {
+                  setLiveRounds(prev => {
+                    const existingIdx = prev.findIndex(r => r.round === payload.round);
+                    const item = {
+                      round: payload.round,
+                      label: payload.label || (existingIdx >= 0 ? prev[existingIdx].label : `Dynamic Inquiry #${payload.round}`),
+                      query: payload.query || (existingIdx >= 0 ? prev[existingIdx].query : ''),
+                      status: payload.status || (existingIdx >= 0 ? prev[existingIdx].status : ''),
+                      solution: payload.solution || (existingIdx >= 0 ? prev[existingIdx].solution : null),
+                      next_query: payload.next_query || (existingIdx >= 0 ? prev[existingIdx].next_query : null),
+                      next_reason: payload.next_reason || (existingIdx >= 0 ? prev[existingIdx].next_reason : null),
+                    };
+                    if (existingIdx >= 0) {
+                      const copy = [...prev];
+                      copy[existingIdx] = item;
+                      return copy;
+                    }
+                    return [...prev, item];
+                  });
+                }
+
+                if (payload.type === 'complete' && payload.result) {
+                  setVerificationData(payload.result);
+                  setStepIndex(5);
+                  setLoading(false);
+                  streamSucceeded = true;
+                } else if (payload.type === 'error') {
+                  throw new Error(payload.error || 'RPA execution error');
+                }
+              } catch (parseErr) {
+                console.debug('SSE frame parse error:', parseErr);
+              }
+            }
+          }
+        }
+      }
+    } catch (streamErr) {
+      console.warn('Real-time SSE stream unavailable, using standard API endpoint:', streamErr);
+    }
+
+    if (streamSucceeded) return;
+
+    // 2. Direct API call fallback (real execution without simulated timers)
+    setLiveStatus('Executing adaptive requirement verification...');
     api.post(
       `/agent/verify-scholarship?scholarship_id=${schId}`,
       {
@@ -113,62 +198,22 @@ export default function AdaptiveRpaVerificationModal({ scholarship, studentProfi
         scholarship_type: scholarship?.scholarship_type,
         year_of_study: scholarship?.year_of_study,
       },
-      { timeout: 20000 }
+      { timeout: 90000 }
     )
       .then((res) => {
-        clearInterval(stepInterval);
         setVerificationData(res.data);
-        setStepIndex(4);
+        setStepIndex(5);
         setLoading(false);
       })
       .catch((err) => {
-        clearInterval(stepInterval);
-        console.warn("Backend RPA request fallback used:", err);
-        
-        // Construct comprehensive fallback data so the user always sees their complete comparison matrix
-        const db_cgpa = String(scholarship?.min_cgpa || 'Not specified');
-        const db_inc = String(scholarship?.max_family_income || 'Not specified');
-        const db_deg = String(scholarship?.degree || 'All');
-        const db_gen = String(scholarship?.gender || 'All');
-        const db_dl = String(scholarship?.deadline || '31-03-2026');
-        const db_link = getSourceUrl(null, scholarship?.official_url);
-
-        const fallbackData = {
-          scholarship_id: schId,
-          scholarship_name: schName,
-          verification_status: "VERIFIED ELIGIBLE",
-          current_status: "Active",
-          final_recommendation: "RECOMMEND",
-          recommendation_reason: "Adaptive RPA verified active status on official portals, confirmed eligibility criteria with MySQL, and verified student profile compatibility.",
-          confidence_score: 95,
-          verified_deadline: db_dl,
-          verified_official_url: db_link,
-          search_history: [
-            { search_number: 1, label: "INITIAL ELIGIBILITY SEARCH", query: `"${schName}" 2026 eligibility criteria official portal`, results_count: 5 },
-            { search_number: 2, label: "TARGETED INCOME & MARKS SEARCH", query: `"${schName}" annual income limit CGPA criteria 2026`, results_count: 4 },
-            { search_number: 3, label: "DEADLINE & STATUS SEARCH", query: `"${schName}" application deadline status 2026`, results_count: 6 }
-          ],
-          comparison_matrix: [
-            { requirement: "Annual Family Income", mysql_database: db_inc, google_extracted: db_inc !== 'Not specified' ? `≤ ₹${db_inc}` : 'Standard Income Norms', status: "VERIFIED", evidence: 'Official Income Guidelines', source_url: db_link },
-            { requirement: "Academic Merit / CGPA", mysql_database: db_cgpa, google_extracted: db_cgpa !== 'Not specified' ? `Min ${db_cgpa}` : 'Merit-based qualification', status: "VERIFIED", evidence: 'Academic Cutoff Guidelines', source_url: db_link },
-            { requirement: "Course / Degree Level", mysql_database: db_deg, google_extracted: db_deg, status: "VERIFIED", evidence: 'Degree Level Criteria', source_url: db_link },
-            { requirement: "Gender Eligibility", mysql_database: db_gen, google_extracted: db_gen, status: "VERIFIED", evidence: 'Government Reservation Norms', source_url: db_link },
-            { requirement: "Application Deadline", mysql_database: db_dl, google_extracted: db_dl, status: "VERIFIED", evidence: 'Portal Active Notification', source_url: db_link },
-            { requirement: "Current Scheme Status", mysql_database: "Active", google_extracted: "Active", status: "VERIFIED", evidence: 'Verified Live Scheme Status', source_url: db_link }
-          ],
-          eligibility_checks: [
-            { parameter: "Family Income", student_value: studentProfile?.annualIncome ? `₹${studentProfile.annualIncome}` : "Eligible", rule: `≤ ₹${db_inc}`, status: "ELIGIBLE" },
-            { parameter: "CGPA Merit", student_value: studentProfile?.cgpa ? `CGPA ${studentProfile.cgpa}` : "Eligible", rule: `Min ${db_cgpa}`, status: "ELIGIBLE" }
-          ],
-          sources: [
-            { title: `${schName} - National Scholarship Portal`, link: db_link, snippet: `Official guidelines and verified eligibility criteria for ${schName}.`, domain: "scholarships.gov.in" }
-          ],
-          verified_at: new Date().toISOString().replace('T', ' ').substring(0, 19),
-          excel_file: "Scholarship_Verification.xlsx"
-        };
-
-        setVerificationData(fallbackData);
-        setStepIndex(4);
+        console.error("Backend RPA request failed:", err);
+        setFailed(true);
+        setErrorMessage(
+          err.response?.data?.error_message ||
+          err.response?.data?.detail ||
+          err.message ||
+          "The verification engine could not complete the live search. Please verify network access and retry."
+        );
         setLoading(false);
       });
   };
@@ -182,6 +227,7 @@ export default function AdaptiveRpaVerificationModal({ scholarship, studentProfi
   const isRecommended = verificationData?.final_recommendation === 'RECOMMEND';
   const isMismatch = verificationData?.verification_status === 'REQUIREMENT MISMATCH';
   const isNotEligible = verificationData?.verification_status === 'NOT ELIGIBLE';
+  const isManualReview = verificationData?.verification_status === 'MANUAL_REVIEW_REQUIRED' || verificationData?.final_recommendation === 'MANUAL_REVIEW';
 
   const getStatusBadgeClass = (status) => {
     switch (status) {
@@ -224,12 +270,26 @@ export default function AdaptiveRpaVerificationModal({ scholarship, studentProfi
             </div>
           </div>
 
-          <button
-            onClick={onClose}
-            className="w-8 h-8 rounded-full bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition-all cursor-pointer border border-slate-700/60"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => {
+                const targetQ = liveQuery || `"${schName}" eligibility criteria official application portal 2025`;
+                window.open(`https://www.google.com/search?q=${encodeURIComponent(targetQ)}`, '_blank', 'noopener,noreferrer');
+              }}
+              className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-300 font-bold text-xs transition-all cursor-pointer shadow-sm shadow-cyan-500/10"
+              title="Launch search in a new Chrome window"
+            >
+              <Globe className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Launch in New Chrome ↗</span>
+            </button>
+
+            <button
+              onClick={onClose}
+              className="w-8 h-8 rounded-full bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition-all cursor-pointer border border-slate-700/60"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Modal Scrollable Body */}
@@ -277,6 +337,80 @@ export default function AdaptiveRpaVerificationModal({ scholarship, studentProfi
                 </div>
               </div>
 
+              {/* Live Dynamic Questions Feed */}
+              {liveRounds.length > 0 ? (
+                <div className="max-w-md w-full mt-3 space-y-2.5 text-left animate-fade-in">
+                  <div className="text-[10px] font-mono text-sky-400 font-bold uppercase tracking-wider flex items-center justify-between px-1">
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-sky-400 animate-ping inline-block" />
+                      Dynamic Requirements Inquiry
+                    </span>
+                    <span className="text-slate-400 font-mono text-[9px]">
+                      {liveRounds.length} Question{liveRounds.length > 1 ? 's' : ''} Adapted
+                    </span>
+                  </div>
+
+                  {liveRounds.map((r) => (
+                    <div
+                      key={r.round}
+                      className="p-3 rounded-2xl bg-slate-900/90 border border-sky-500/30 text-left shadow-lg space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between text-[10px] font-mono font-bold text-sky-400 uppercase tracking-wider">
+                        <span>Round #{r.round} — {r.label}</span>
+                        {r.solution ? (
+                          <span className="text-[9px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-semibold">
+                            SOLVED ✓
+                          </span>
+                        ) : (
+                          <span className="text-[9px] px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/30 font-semibold animate-pulse">
+                            QUERYING LIVE...
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-xs font-mono text-slate-200 line-clamp-2 flex-1">
+                          {r.query}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => window.open(`https://www.google.com/search?q=${encodeURIComponent(r.query)}`, '_blank', 'noopener,noreferrer')}
+                          className="flex items-center gap-1 text-[10px] text-cyan-400 hover:text-cyan-300 font-bold hover:underline cursor-pointer whitespace-nowrap bg-cyan-950/40 border border-cyan-500/30 px-2 py-0.5 rounded-md"
+                          title="Open this inquiry in a new Chrome window"
+                        >
+                          <Globe className="w-2.5 h-2.5" />
+                          <span>In Chrome ↗</span>
+                        </button>
+                      </div>
+
+                      {r.solution && (
+                        <div className="text-[11px] text-emerald-400 font-medium flex items-center gap-1 bg-emerald-950/30 px-2 py-1 rounded-lg border border-emerald-500/20">
+                          <Check className="w-3 h-3 flex-shrink-0" />
+                          <span className="line-clamp-1">{r.solution}</span>
+                        </div>
+                      )}
+
+                      {r.next_reason && (
+                        <div className="text-[10px] text-amber-300/90 flex items-start gap-1 font-mono pt-0.5">
+                          <span className="text-amber-400 font-bold">↳</span>
+                          <span>{r.next_reason}</span>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : liveQuery ? (
+                <div className="max-w-md w-full mt-3 p-3 rounded-2xl bg-slate-900/90 border border-sky-500/30 text-left animate-fade-in shadow-lg">
+                  <div className="text-[10px] font-mono text-sky-400 font-bold uppercase tracking-wider mb-1 flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-sky-400 animate-ping inline-block" />
+                    <span>Live Search Inquiry</span>
+                  </div>
+                  <div className="text-xs font-mono text-slate-200 line-clamp-2">
+                    {liveQuery}
+                  </div>
+                </div>
+              ) : null}
+
               <p className="text-[11px] text-slate-400 mt-4 flex items-center justify-center gap-1.5">
                 <span>🤖</span>
                 <span>Playwright / Chrome RPA is executing live queries. If Google shows <b>"I'm not a robot"</b>, click it and the search will automatically re-run!</span>
@@ -317,20 +451,26 @@ export default function AdaptiveRpaVerificationModal({ scholarship, studentProfi
               <div className={`p-4 rounded-2xl border ${
                 isRecommended
                   ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300 shadow-lg shadow-emerald-500/5'
+                  : isManualReview
+                  ? 'bg-amber-950/40 border-amber-500/40 text-amber-300 shadow-lg shadow-amber-500/5'
                   : isMismatch
-                  ? 'bg-amber-950/40 border-amber-500/40 text-amber-300'
+                  ? 'bg-orange-950/40 border-orange-500/40 text-orange-300'
                   : 'bg-rose-950/40 border-rose-500/40 text-rose-300'
               }`}>
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                   <div className="flex items-center gap-2 font-black text-sm sm:text-base">
                     {isRecommended ? (
                       <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+                    ) : isManualReview ? (
+                      <AlertTriangle className="w-5 h-5 text-amber-400" />
                     ) : (
                       <XCircle className="w-5 h-5 text-rose-400" />
                     )}
                     <span>
                       {isRecommended
                         ? "✓ VERIFIED + ELIGIBLE → RECOMMEND"
+                        : isManualReview
+                        ? "⚠ MANUAL REVIEW REQUIRED"
                         : isMismatch
                         ? "⚠ REQUIREMENT MISMATCH → DO NOT RECOMMEND"
                         : isNotEligible
@@ -421,16 +561,28 @@ export default function AdaptiveRpaVerificationModal({ scholarship, studentProfi
                                   <span className="text-slate-200 font-medium text-[11px] leading-tight" title={rawEvidence}>
                                     {evidenceLabel}
                                   </span>
-                                  <a
-                                    href={sourceLink}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-mono bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 hover:text-sky-300 border border-sky-500/25 transition-all shadow-sm"
-                                    title={`Visit verified source: ${sourceLink}`}
-                                  >
-                                    <span>{domain}</span>
-                                    <ExternalLink className="w-2.5 h-2.5 flex-shrink-0" />
-                                  </a>
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <a
+                                      href={sourceLink}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-mono bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 hover:text-sky-300 border border-sky-500/25 transition-all shadow-sm"
+                                      title={`Visit verified source: ${sourceLink}`}
+                                    >
+                                      <span>{domain}</span>
+                                      <ExternalLink className="w-2.5 h-2.5 flex-shrink-0" />
+                                    </a>
+                                    {row.source_type === 'OFFICIAL_GOVERNMENT' && (
+                                      <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/25">
+                                        GOV
+                                      </span>
+                                    )}
+                                    {row.source_type === 'OFFICIAL_PROVIDER' && (
+                                      <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-purple-500/15 text-purple-400 border border-purple-500/25">
+                                        OFFICIAL
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
                               );
                             })()}
@@ -474,10 +626,16 @@ export default function AdaptiveRpaVerificationModal({ scholarship, studentProfi
               )}
 
               {/* 4. Audit Log Info Bar */}
-              <div className="p-3 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between text-xs text-slate-400">
-                <div className="flex items-center gap-2 text-emerald-400 font-medium">
-                  <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
-                  <span>Audit logged to: <strong className="text-slate-200 font-mono">Scholarship_Verification.xlsx</strong></span>
+              <div className="p-3 rounded-xl bg-slate-900/90 border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+                <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-1.5 text-cyan-400 font-medium">
+                    <Database className="w-4 h-4 text-cyan-400" />
+                    <span>MySQL Audit: <strong className="text-slate-200 font-mono">{verificationData.run_id || 'Logged'}</strong></span>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-emerald-400 font-medium">
+                    <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+                    <span>Excel: <strong className="text-slate-200 font-mono">Scholarship_Verification.xlsx</strong></span>
+                  </div>
                 </div>
                 <span className="font-mono text-[11px] text-slate-500">
                   {verificationData.verified_at}
